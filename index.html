@@ -2907,7 +2907,8 @@ function detectHandFeatures(hands) {
       const hasQ = declCards.includes('Q'), hasJ = declCards.includes('J');
 
       // A-D-10 réunis : si le Roi adverse est immédiatement avant la main
-      // A-D-10 et qu'une petite carte peut venir d'en face, jouer vers la Dame.
+      // A-D-10 et qu'une petite carte peut venir d'en face, localiser le Roi.
+      // Préciser sa longueur seulement s'il est sec ou second.
       if(hasA && hasQ && declCards.includes('T') && !hasK) {
         const target=declDirs.find(d=>{
           const c=(hands[d] && hands[d][suit]) || '';
@@ -2920,7 +2921,8 @@ function detectHandFeatures(hands) {
           const previous=compass[(compass.indexOf(target)+3)%4];
           const before=(hands[previous] && hands[previous][suit]) || '';
           if(feeder.length && before.includes('K')) {
-            const note=`petit vers D${suitFr}`;
+            const kingDetail = before.length <= 2 ? ` ${handFeatLenWord(before.length)}` : '';
+            const note=`R${suitFr}${kingDetail} en ${HAND_FEAT_DIR_FR[previous]}`;
             if(!seen.has(note)){seen.add(note);missingKing.push(note);}
           }
         }
