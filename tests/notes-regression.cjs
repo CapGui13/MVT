@@ -113,3 +113,28 @@ for (let shift = 1; shift <= 3; shift++) {
     'Rotated east-west notes: ' + shift);
 }
 console.log('MVT PAR notes: regression assertions passed.');
+
+// Test the actual editor row rendering for standard and extended sessions.
+const vm = require('node:vm');
+const rows=[];
+const tbody={set innerHTML(value){rows.length=0;},appendChild(row){rows.push(row);},querySelectorAll(){return [];}};
+const context=vm.createContext({
+  document:{getElementById(){return tbody;},createElement(){return {classList:{add(){}}};}},
+  getDonne(){return {ns:'',eo:'',noteNs:'',noteEo:''};},
+  escapeHtml(s){return s;},renderNoteCombined(){return '';},renderContract(){return '';}
+});
+const sessionStart=html.indexOf('let donnes = {};');
+const sessionEnd=html.indexOf('let gameDate',sessionStart);
+const tableStart=html.indexOf('function buildTable()');
+const tableEnd=html.indexOf('// ─── Import PBN',tableStart);
+vm.runInContext(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(tableStart,tableEnd),context);
+for (const [data,expected] of [[{},36],[{36:{}},36],[{37:{}},37],[{40:{},date:'2026-01-01'},40]]) {
+  vm.runInContext('donnes='+JSON.stringify(data)+';sessionBoardCount=36;buildTable()',context);
+  assert.equal(rows.length,expected*2);
+  assert.equal(rows[rows.length-2].id,'tr-'+expected);
+}
+vm.runInContext('donnes={};sessionBoardCount=40;buildTable()',context);
+assert.equal(rows.length,80,'An extended session retains empty editor rows');
+vm.runInContext('donnes={};sessionBoardCount=36;buildTable()',context);
+assert.equal(rows.length,72,'New standard session returns to 36 rows');
+console.log('MVT board editor: standard and extended row counts passed.');
