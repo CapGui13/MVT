@@ -97,7 +97,7 @@ def publish(root,entry):
         pbn_path.unlink(missing_ok=True)
         json_path.unlink(missing_ok=True)
         raise
-    return base
+    return base, len(boards), identity['date']
 
 def process(root):
     config=read_json(root/"gmail-import/config.json",{})
@@ -115,16 +115,20 @@ def process(root):
         if existing is None:
             for e in group:
                 try:
-                    base=publish(root,e)
+                    base,count,date=publish(root,e)
                 except Exception as err:
                     # Pas de contenu de donne, nom ni pièce jointe dans les logs.
                     records[e["key"]]={"status":"failed","error":type(err).__name__}
                     failures+=1
                     continue
-                records[e["key"]]={"status":"published","base":base}
+                records[e["key"]]={"status":"published","base":base,"notification":{"kind":"published","name":e["name"],"count":count,"date":date}}
                 existing=e
                 published+=1
                 break
+        if existing is None:
+            # Une seule alerte par groupe, après la fenêtre de dédoublonnage.
+            first=group[0]
+            records[first["key"]]["notification"]={"kind":"failed","name":first["name"],"notBefore":first["received"]+WINDOW}
         if existing is not None:
             for e in group:
                 if e["key"]!=existing["key"] and records.get(e["key"],{}).get("status")!="published":
