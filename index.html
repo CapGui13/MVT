@@ -324,7 +324,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:.3rem">
       <p class="section-title" style="margin-bottom:0;min-width:0">Choisir un tournoi</p>
       <div id="gmail-import-home" style="display:flex;align-items:baseline;justify-content:center;gap:6px;min-width:0;flex:1;">
-        <button type="button" id="gmail-import-status" style="font:600 13px inherit;font-family:inherit;font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;text-align:center;background:none;border:0;padding:0;opacity:1;color:inherit;" aria-live="polite" onclick="openGmailDiagnostic()" disabled></button>
+        <button type="button" id="gmail-import-status" style="font-family:inherit;font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;text-align:center;background:none;border:0;padding:0;opacity:1;color:inherit;" aria-live="polite" onclick="openGmailDiagnostic()" disabled></button>
         <div id="gmail-import-times" style="font-size:12px;color:var(--text2);line-height:1.6;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;"></div>
       </div>
       <button onclick="openGen2Fresh();" style="font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Importer</button>
@@ -684,7 +684,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 <div class="par-toast" id="par-toast"></div>
 
 </div>
-<dialog id="gmail-diagnostic" style="box-sizing:border-box;width:min(92vw,460px);max-height:85vh;overflow:auto;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:18px;">
+<dialog id="gmail-diagnostic" style="box-sizing:border-box;margin:auto;inset:0;width:min(92vw,460px);max-height:85vh;overflow:auto;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:18px;">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
     <strong style="font-size:15px;">Diagnostic Gmail</strong>
     <button type="button" onclick="closeGmailDiagnostic()" aria-label="Fermer" style="background:none;border:0;color:var(--text2);font-size:22px;cursor:pointer;">×</button>
