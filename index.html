@@ -328,11 +328,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <p class="section-sub" id="tournoi-sub">Chargement...</p>
     <div class="options-list" id="tournoi-list"></div>
     <button class="btn-go" style="margin-top:.5rem;background:var(--bg3);color:var(--text2);font-size:13px" onclick="
-      try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
       try{localStorage.removeItem('bridge_update_check');}catch(e){}
-      document.getElementById('tournoi-list').innerHTML='';
-      document.getElementById('tournoi-sub').textContent='Chargement...';
-      _initRunning=false;
       initTournoi();
     ">↺ Rafraîchir la liste</button>
     <button style="display:block;width:100%;margin-top:.3rem;padding:8px;border:none;background:none;color:var(--text2);font-size:13px;cursor:pointer;font-family:inherit;opacity:.6;text-decoration:none" onclick="lancerTournoiSansDonnes()">Continuer sans donnes →</button>
@@ -1172,13 +1168,13 @@ async function validateStoredGhToken(){
   const token=(localStorage.getItem('gh_token')||'').trim();
   if(!token) return false;
   const {owner,repo}=getGhContext();
-  const ownerOk=await verifyGhOwner(token, owner);
+  const [ownerOk,repoResult]=await Promise.all([verifyGhOwner(token,owner),fetch(`https://api.github.com/repos/${owner}/${repo}`,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}}).catch(()=>null)]);
+  if((localStorage.getItem('gh_token')||'').trim()!==token)return false;
   if(ownerOk===false){ markGhTokenBad(); return false; }
   if(ownerOk!==true) return false; // GitHub momentanément inaccessible : réessai au prochain chargement
   try{
-    const res=await fetch(`https://api.github.com/repos/${owner}/${repo}`,{
-      headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}
-    });
+    const res=repoResult;
+    if(!res)return false;
     if(!res.ok){
       // 401 = token invalide ; 404 = pas d'accès au dépôt privé attendu.
       // Un 403 peut aussi être une limite API : ne pas condamner le token dans ce cas.
@@ -1197,6 +1193,7 @@ async function validateStoredGhToken(){
 async function setAndValidateGhToken(raw){
   const v=String(raw||'').trim();
   if(!v || /^•+/.test(v)) return hasValidGhToken();
+  if(v!==(localStorage.getItem('gh_token')||'').trim())clearPrivateSessionData();
   localStorage.setItem('gh_token',v);
   clearGhTokenBadFlag();
   updateTokenIndicator();
@@ -1426,8 +1423,6 @@ function goBack(){
     const btn=document.getElementById('btn-charger-donnes');
     if(btn) btn.style.display=hasValidGhToken()?'':'none';
     updateListeDonnesBtn();
-    document.getElementById('tournoi-sub').textContent='Chargement...';
-    document.getElementById('tournoi-list').innerHTML='';
     initTournoi();
   }
   if(prev==='s-paires'){
@@ -1911,7 +1906,7 @@ function clearResume(){
 async function resumeTournoi(){
   const s=loadState();
   if(!s) return;
-  _initRunning=false; // stopper tout chargement en cours
+  cancelTournoiRefresh(); // stopper tout chargement en cours
   cfg=s.cfg; sim=s.sim; tourActuel=s.tourActuel; mode=s.mode; sens=s.sens||'NS'; relaisLigne=s.cfg.relaisLigne||'EO';
   navHistory=[];
   goTo('s-jeu');
@@ -1932,20 +1927,49 @@ function modeLabel(m){
 // ============================================================
 
 let _initRunning=false;
-// Une vraie recharge de page (F5 / Ctrl+F5) doit toujours reconstruire
-// la liste des tournois depuis GitHub. Le cache reste utile pendant
-// la session SPA, mais ne doit jamais survivre à un reload du document.
-try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
-
-async function initTournoi(){
-  applyTournoiTokenUI(); // masque tout ce qui dépend du token tant qu'il n'est pas vérifié
-  if(!hasGhToken()||isGhTokenBad()) return; // pas de token, ou déjà su mauvais : rien à vérifier
-  if(_initRunning) return;
-  _initRunning=true;
-  try{ await _initTournoiInner(); }finally{ _initRunning=false; }
+const TOURNOI_CACHE='bridge_tournoi_list';
+let tournoiRun=null;
+function tournoiActive(){
+  return hasValidGhToken()&&document.getElementById('s-tournoi').classList.contains('active')&&!document.hidden;
 }
-
-async function _initTournoiInner(){
+function readTournoiCache(){
+  if(!hasValidGhToken())return null;
+  try{
+    const cache=JSON.parse(localStorage.getItem(TOURNOI_CACHE)||'null');
+    const {owner,repo}=getGhContext();
+    return cache&&cache.version===2&&cache.scope===owner+'/'+repo&&Array.isArray(cache.tous)&&cache.counts&&cache.blobs?cache:null;
+  }catch(e){return null;}
+}
+function tournoiSnapshot(files,cached){
+  const tous=files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.json$/i.test(f.name))
+    .sort((a,b)=>b.name.localeCompare(a.name)).map(f=>{
+      const iso=storedSessionIdentity(f.name).date;
+      return {fname:f.name,date:iso?new Date(iso+'T12:00:00').toISOString():null,sha:f.sha||null};
+    });
+  const counts=Object.create(null),blobs=Object.create(null),missing=[];
+  for(const f of tous){
+    blobs[f.fname]=f.sha;
+    if(f.sha&&cached?.blobs?.[f.fname]===f.sha&&Number.isInteger(cached.counts[f.fname]))counts[f.fname]=cached.counts[f.fname];
+    else missing.push(f.fname);
+  }
+  return {tous,counts,blobs,missing};
+}
+function writeTournoiCache(snapshot){
+  const {owner,repo}=getGhContext();
+  try{localStorage.setItem(TOURNOI_CACHE,JSON.stringify({version:2,scope:owner+'/'+repo,tous:snapshot.tous,counts:snapshot.counts,blobs:snapshot.blobs}));}catch(e){}
+}
+function cancelTournoiRefresh(){
+  tournoiRun=null;_initRunning=false;
+}
+async function initTournoi(){
+  applyTournoiTokenUI();
+  if(!hasValidGhToken()||tournoiRun)return;
+  const token=localStorage.getItem('gh_token')||'';
+  const run={};tournoiRun=run;_initRunning=true;
+  const valid=()=>tournoiRun===run&&hasValidGhToken()&&localStorage.getItem('gh_token')===token;
+  try{await _initTournoiInner(token,valid);}finally{if(tournoiRun===run){tournoiRun=null;_initRunning=false;}}
+}
+async function _initTournoiInner(token,valid){
   const saved=loadState();
   if(saved){
     const resume=document.getElementById('s-tournoi-resume');
@@ -1956,126 +1980,88 @@ async function _initTournoiInner(){
     document.getElementById('resume-sub').textContent='Sauvegardé le '+dateStr+' à '+timeStr;
     resume.style.display='';
   }
-
-  const {owner:user, repo}=getGhContext();
-  const list=document.getElementById('tournoi-list');
-  const sub=document.getElementById('tournoi-sub');
-
-  const CACHE_KEY='bridge_tournoi_list';
-
+  const {owner:user,repo}=getGhContext();
+  const list=document.getElementById('tournoi-list'),sub=document.getElementById('tournoi-sub');
+  const cached=readTournoiCache();
+  // Le cache ne contient que les noms, dates et nombres de donnes, jamais les mains.
+  // Le token a été vérifié avant d'arriver ici.
+  if(cached&&!list.children.length)renderTournoiList(list,sub,cached.tous,cached.counts,false);
   try{
-    // 1 seule requête : dernier commit du repo
-    const _tok=localStorage.getItem('gh_token')||'';
-    if(_tok){
-      const ownerOk=await verifyGhOwner(_tok, user);
-      if(ownerOk===false){ markGhTokenBad(); return; }
-      if(ownerOk!==true){ sub.textContent='Vérification GitHub momentanément indisponible.'; return; }
-    }
-    const commitRes=await fetch(`https://api.github.com/repos/${user}/${repo}/commits?per_page=1&t=${Date.now()}`,
-      {cache:'no-store',headers:{Accept:'application/vnd.github.v3+json',...(_tok?{Authorization:`token ${_tok}`}:{})}});
-    if(!commitRes.ok){
-      if(commitRes.status===401){ markGhTokenBad(); return; }
-      if(commitRes.status===403) throw new Error('Limite API atteinte');
-      throw new Error();
-    }
-    markGhTokenGood();
-    const commitData=await commitRes.json();
-    const currentSha=commitData[0]?.sha||null;
-
-    // Vérifier le cache
-    let cached=null;
-    try{ cached=JSON.parse(localStorage.getItem(CACHE_KEY)||'null'); }catch(e){}
-    if(cached && cached.sha && cached.sha===currentSha && cached.tous && cached.counts){
-      // Cache valide : affichage immediat, 0 requete supplementaire
-      renderTournoiList(list, sub, cached.tous, cached.counts, today=>today);
-checkForUpdate();
-      return;
-    }
-
-    // Cache invalide ou absent → charger la liste complète
-    const res=await fetch(`https://api.github.com/repos/${user}/${repo}/contents/?ref=main&t=${Date.now()}`,
-      {cache:'no-store',headers:{Accept:'application/vnd.github.v3+json',...(_tok?{Authorization:`token ${_tok}`}:{})}});
+    const res=await fetch('https://api.github.com/repos/'+user+'/'+repo+'/contents/?ref=main&t='+Date.now(),
+      {cache:'no-store',headers:{Accept:'application/vnd.github.v3+json',Authorization:'token '+token}});
+    if(!valid())return;
     if(!res.ok){
-      if(res.status===401){ markGhTokenBad(); return; }
-      if(res.status===403) throw new Error('Limite API atteinte');
-      throw new Error();
+      if(res.status===401||res.status===404){markGhTokenBad();return;}
+      if(res.status===403)throw new Error('Limite API atteinte');
+      throw new Error('GitHub indisponible');
     }
     const files=await res.json();
-    const donneFichiers=files
-      .filter(f=>f.type==='file' && isSessionFile(f.name) && /\.json$/i.test(f.name))
-      .sort((a,b)=>b.name.localeCompare(a.name))
-      .map(f=>f.name);
-
-    if(!donneFichiers.length){ sub.textContent='Aucun fichier de donnes trouvé.'; return; }
-
-    const tous=donneFichiers.map(fname=>{
-      const iso=storedSessionIdentity(fname).date;
-      const date=iso?new Date(iso+'T12:00:00'):null;
-      return {fname, date:date?date.toISOString():null};
-    });
-
-    // Afficher la liste avec "…" en attendant les comptages
-    const counts={};
-    renderTournoiList(list, sub, tous, counts, ()=>today);
-
-    // Charger les comptages en parallèle
-    await Promise.all(tous.map(({fname})=>
-      ghReadJsonFile(fname)
-        .then(data=>data)
-        .then(data=>{
-          counts[fname]=data?Object.keys(data).filter(k=>!isNaN(parseInt(k))).length:null;
-          const safeId=fname.replace(/[^a-z0-9_-]/gi,'_');
-          const span=document.getElementById('count-'+safeId);
-          if(span) span.textContent=counts[fname]!=null?counts[fname]+' donnes':'';
-        })
-        .catch(()=>{ counts[fname]=null; })
-    ));
-
-    // Sauvegarder en cache avec le SHA actuel
-    try{ localStorage.setItem(CACHE_KEY, JSON.stringify({sha:currentSha, tous, counts})); }catch(e){}
-    checkForUpdate();
-
+    if(!valid())return;
+    const snapshot=tournoiSnapshot(files,cached);
+    // Afficher les nouveaux fichiers et conserver les cartes déjà présentes.
+    renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||list.children.length>0);
+    writeTournoiCache(snapshot);
+    await Promise.all(snapshot.missing.map(async fname=>{
+      try{
+        const data=await ghReadJsonFile(fname);
+        if(!valid())return;
+        snapshot.counts[fname]=Object.keys(data).filter(k=>/^\d+$/.test(k)).length;
+      }catch(e){}
+    }));
+    if(!valid())return;
+    renderTournoiList(list,sub,snapshot.tous,snapshot.counts,false);
+    writeTournoiCache(snapshot);
+    void checkForUpdate();
   }catch(e){
-    // Essayer d'afficher le cache même périmé en cas d'erreur réseau
-    let cached=null;
-    try{ cached=JSON.parse(localStorage.getItem(CACHE_KEY)||'null'); }catch(e2){}
-    if(cached && cached.tous){
-      renderTournoiList(list, sub, cached.tous, cached.counts||{}, ()=>new Date());
-      sub.textContent+=' (hors ligne)';
-      return;
-    }
-    if(e.message==='Limite API atteinte'){
-      sub.textContent='Limite API GitHub atteinte — réessaie dans une heure.';
-    } else {
-      sub.textContent='Impossible de charger la liste des tournois.';
+    if(!valid())return;
+    if(cached){
+      sub.textContent='Liste en cache — actualisation indisponible';
+    }else{
+      sub.textContent=e.message==='Limite API atteinte'?'Limite API GitHub atteinte.':'Impossible de charger la liste des tournois.';
     }
   }
 }
-
-function renderTournoiList(list, sub, tous, counts, getToday){
-  const today=new Date(); today.setHours(0,0,0,0);
-  // Retrier à l'affichage pour que futur/passé soit toujours correct
+function renderTournoiList(list,sub,tous,counts,animate=false){
+  if(!hasValidGhToken())return;
+  const today=new Date();today.setHours(0,0,0,0);
   const futurs=tous.filter(x=>!x.date||new Date(x.date)>=today).sort((a,b)=>new Date(a.date||0)-new Date(b.date||0));
   const passes=tous.filter(x=>x.date&&new Date(x.date)<today).sort((a,b)=>new Date(b.date||0)-new Date(a.date||0));
   const tries=[...futurs,...passes];
-  list.innerHTML='';
-  sub.textContent=tous.length+' tournoi'+(tous.length>1?'s':'')+' disponible'+(tous.length>1?'s':'');
-  tries.forEach(({fname,date})=>{
-    const btn=document.createElement('button');
-    btn.className='option-btn';
-    const d=date?new Date(date):null;
-    const passe=d&&d<today;
-    const label=escapeHtml(storedSessionIdentity(fname).label);
-    const safeId=fname.replace(/[^a-z0-9_-]/gi,'_');
-    const countVal=counts[fname];
-    const countText=countVal!=null?countVal+' donnes':'…';
-    const countSpan=`<span id="count-${safeId}" style="font-style:italic;font-size:12px;color:var(--text2);margin-left:8px">${countText}</span>`;
-    if(passe) btn.style.opacity='0.4';
-    btn.innerHTML=`<div style="flex:1;display:flex;align-items:center"><div class="option-main">${label}</div>${countSpan}</div><span style="font-size:18px">→</span>`;
-    btn.onclick=()=>chargerTournoi(fname, fname);
-    list.appendChild(btn);
+  const motion=animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&tournoiActive();
+  const existing=new Map([...list.children].map(node=>[node.dataset.fname,node]));
+  const before=new Map();
+  if(motion)for(const [fname,node] of existing)before.set(fname,node.getBoundingClientRect().top);
+  const keep=new Set(tries.map(x=>x.fname));
+  for(const [fname,node] of existing)if(!keep.has(fname))node.remove();
+  sub.textContent=tous.length?tous.length+' tournoi'+(tous.length>1?'s':'')+' disponible'+(tous.length>1?'s':''):'Aucun fichier de donnes trouvé.';
+  tries.forEach(({fname,date},index)=>{
+    let btn=existing.get(fname);
+    if(!btn){
+      btn=document.createElement('button');btn.className='option-btn';btn.dataset.fname=fname;
+      btn.innerHTML='<div style="flex:1;display:flex;align-items:center"><div class="option-main"></div><span class="tournoi-count" style="font-style:italic;font-size:12px;color:var(--text2);margin-left:8px"></span></div><span style="font-size:18px">→</span>';
+      btn.onclick=()=>chargerTournoi(fname,fname);
+    }
+    btn.querySelector('.option-main').textContent=storedSessionIdentity(fname).label;
+    btn.querySelector('.tournoi-count').textContent=counts[fname]!=null?counts[fname]+' donnes':'…';
+    const passe=!!date&&new Date(date)<today;
+    btn.style.opacity=passe?'0.4':'';
+    if(list.children[index]!==btn)list.insertBefore(btn,list.children[index]||null);
   });
+  if(motion){
+    for(const node of list.children){
+      if(typeof node.animate!=='function')continue;
+      const previous=before.get(node.dataset.fname);
+      const top=node.getBoundingClientRect().top;
+      if(previous===undefined){
+        node.animate([{transform:'translateY(-18px)',opacity:0},{transform:'translateY(0)',opacity:node.style.opacity||1}],{duration:420,easing:'cubic-bezier(.2,.8,.2,1)'});
+      }else if(Math.abs(previous-top)>1){
+        node.animate([{transform:'translateY('+(previous-top)+'px)'},{transform:'translateY(0)'}],{duration:420,easing:'cubic-bezier(.2,.8,.2,1)'});
+      }
+    }
+  }
 }
+setInterval(()=>{if(tournoiActive())void initTournoi();},30000);
+document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTournoi();});
 
 async function chargerTournoi(source, fichier, silencieux=false){
   try{
@@ -2180,6 +2166,8 @@ updatePublicOptions();
 if(hasGhToken()){
   clearGhTokenBadFlag();
   updateTokenIndicator();
+}else{
+  try{localStorage.removeItem(TOURNOI_CACHE);}catch(e){}
 }
 syncHomeToAccess();
 if(hasGhToken()){
@@ -3822,6 +3810,7 @@ async function saveModalToken(){
   closeTokenModal();
 }
 function clearPrivateSessionData(){
+  try{cancelTournoiRefresh();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
   try{ localStorage.removeItem('bridge_state'); }catch(e){}
