@@ -2414,7 +2414,7 @@ function validSessionDate(y,m,d) {
     ? y+'-'+m+'-'+d : '';
 }
 function sessionIdentity(filename) {
-  const stem=String(filename).replace(/\.(pbn|dup|json)$/i,'');
+  const stem=String(filename).replace(/\.(pbn|dup|dlm|json)$/i,'');
   const matches=stem.matchAll(/(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)/g);
   for(const m of matches){
     const date=validSessionDate(m[1],m[2],m[3]);
