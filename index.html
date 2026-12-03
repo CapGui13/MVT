@@ -2442,6 +2442,7 @@ function storedSessionIdentity(filename) {
   if(base.startsWith('donnes-nom-'))return {base,date:'',label:base.slice('donnes-nom-'.length)};
   const m=base.match(/^donnes[-_]?(\d{4})-(\d{2})-(\d{2})(.*)$/i);
   const date=m?validSessionDate(m[1],m[2],m[3]):'';
+  if(date&&m[4]?.startsWith('~')&&m[4].length>1)return {base,date,label:m[4].slice(1)};
   const label=date?new Date(date+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+(m[4]?' '+m[4]:''):base;
   return {base,date,label:label.charAt(0).toUpperCase()+label.slice(1)};
 }
@@ -3756,7 +3757,7 @@ async function loadDeleteList(){
       const jsonFile = gfiles.find(f => /\.json$/i.test(f.name));
       const pbnFile = gfiles.find(f => /\.pbn$/i.test(f.name));
       const fname = jsonFile ? jsonFile.name : null;
-      window._delMap['g'+i]={files:gfiles,token,user,repo,fname};
+      window._delMap['g'+i]={base,files:gfiles,token,user,repo,fname};
       const downloadBtn = pbnFile
         ? `<button onclick="event.stopPropagation();downloadPbn('g${i}')" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
@@ -3766,6 +3767,7 @@ async function loadDeleteList(){
           <div class="option-detail">${escapeHtml(gfiles.map(f=>f.name).join(' · '))}</div>
         </div>
         <div style="display:flex;align-items:center;">
+          <button onclick="event.stopPropagation();renameGroup('g${i}')" title="Renommer la séance" aria-label="Renommer la séance" style="padding:8px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg3);color:var(--text2);font-size:16px;cursor:pointer;margin-left:8px;">✎</button>
           ${downloadBtn}
           <button onclick="event.stopPropagation();delGroup('g${i}')" style="padding:8px 12px;border-radius:10px;border:1.5px solid #7f1d1d;background:#2d0a0a;color:#f87171;font-size:16px;cursor:pointer;margin-left:8px;">🗑</button>
         </div>
@@ -3775,6 +3777,124 @@ async function loadDeleteList(){
   }catch(e){
     sub.textContent='Erreur : '+e.message;
   }
+}
+
+function renamedSessionBase(base,input){
+  const name=String(input).normalize('NFC').trim();
+  if(!name||name==='.'||name==='..'||/[\/\\\u0000-\u001f\u007f]/.test(name))throw new Error('Nom vide ou caractères interdits.');
+  if(new TextEncoder().encode(name).length>180)throw new Error('Nom trop long.');
+  const date=storedSessionIdentity(base).date;
+  return date?'donnes'+date+'~'+name:'donnes-nom-'+name;
+}
+function sessionRenamePlan(tree,files,oldBase,newBase){
+  if(!Array.isArray(tree)||!Array.isArray(files)||!files.length)throw new Error('Liste de fichiers indisponible.');
+  const paths=new Map(tree.map(x=>[x.path,x]));
+  const sources=new Set(files.map(x=>x.name));
+  const live=tree.filter(x=>x.type==='blob'&&/\.(json|pbn)$/i.test(x.path)&&x.path.replace(/\.(json|pbn)$/i,'')===oldBase);
+  if(live.length!==files.length||live.some(x=>!sources.has(x.path)))throw new Error('La séance a changé. Actualise la liste.');
+  const changes=[],names={};
+  for(const file of files){
+    const from=file.name;
+    const source=paths.get(from);
+    if(!source||source.type!=='blob'||source.sha!==file.sha||!/\.(json|pbn)$/i.test(from)||from.replace(/\.(json|pbn)$/i,'')!==oldBase)throw new Error('La séance a changé. Actualise la liste.');
+    const to=newBase+from.slice(from.lastIndexOf('.'));
+    if(!isSessionFile(to))throw new Error('Nom de séance invalide.');
+    if(tree.some(x=>x.path.normalize('NFC').toLowerCase()===to.normalize('NFC').toLowerCase()&&!sources.has(x.path)))throw new Error('Ce nom est déjà utilisé.');
+    names[from]=to;
+    if(to!==from)changes.push({path:from,mode:source.mode,type:'blob',sha:null},{path:to,mode:source.mode,type:'blob',sha:source.sha});
+  }
+  // Reject a collision even when only the other extension exists.
+  for(const ext of ['.json','.pbn']){
+    const dest=(newBase+ext).normalize('NFC').toLowerCase();
+    if(tree.some(x=>x.path.normalize('NFC').toLowerCase()===dest&&!sources.has(x.path)))throw new Error('Ce nom est déjà utilisé.');
+  }
+  return {changes,names};
+}
+function renamePublishedRecords(state,oldBase,newBase){
+  let changed=false;
+  for(const record of Object.values(state?.entries||{})){
+    if(record.status==='published'&&record.base===oldBase){record.base=newBase;changed=true;}
+  }
+  return changed;
+}
+async function commitSessionRename(group,newBase){
+  const token=getToken();
+  if(!token||!hasValidGhToken()||group.token!==token)throw new Error('Accès arbitre requis.');
+  const {owner,repo}=getGhContext();
+  if(group.user!==owner||group.repo!==repo)throw new Error('Dépôt modifié.');
+  const valid=()=>hasValidGhToken()&&getToken()===token;
+  async function api(path,method='GET',body){
+    if(!valid())throw new Error('Accès arbitre modifié.');
+    const headers={Authorization:'token '+token,Accept:'application/vnd.github+json'};
+    if(body)headers['Content-Type']='application/json';
+    const res=await fetch('https://api.github.com/repos/'+owner+'/'+repo+'/'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{}),cache:'no-store'});
+    if(!valid())throw new Error('Accès arbitre modifié.');
+    if(res.status===401){markGhTokenBad();throw new Error('Token GitHub invalide.');}
+    if(!res.ok){
+      const err=new Error(res.status===409||res.status===422?'Le dépôt a changé ou le nom est refusé. Actualise la liste puis réessaie.':'GitHub : erreur '+res.status);
+      err.status=res.status;throw err;
+    }
+    const result=await res.json();
+    if(!valid())throw new Error('Accès arbitre modifié.');
+    return result;
+  }
+  const ref=await api('git/ref/heads/main');
+  const head=ref.object.sha;
+  const commit=await api('git/commits/'+head);
+  const tree=await api('git/trees/'+commit.tree.sha);
+  if(tree.truncated)throw new Error('Liste GitHub incomplète. Renommage annulé.');
+  const plan=sessionRenamePlan(tree.tree,group.files,group.base,newBase);
+  if(!plan.changes.length)return plan.names;
+  // Preserve the published ledger reference in the same commit, so delayed
+  // confirmations still find the corresponding PBN and JSON.
+  let state=null;
+  try{state=await ghReadJsonFile('gmail-import/state.json',head);}
+  catch(e){if(!/erreur 404\b/.test(e.message))throw e;}
+  if(state&&renamePublishedRecords(state,group.base,newBase)){
+    const blob=await api('git/blobs','POST',{content:JSON.stringify(state,null,2)+'\n',encoding:'utf-8'});
+    plan.changes.push({path:'gmail-import/state.json',mode:'100644',type:'blob',sha:blob.sha});
+  }
+  const nextTree=await api('git/trees','POST',{base_tree:commit.tree.sha,tree:plan.changes});
+  const nextCommit=await api('git/commits','POST',{message:'MVT : renommage d’une séance',tree:nextTree.sha,parents:[head]});
+  // A concurrent import/edition must never be overwritten.
+  await api('git/refs/heads/main','PATCH',{sha:nextCommit.sha,force:false});
+  return plan.names;
+}
+let sessionRenameBusy=false;
+async function renameGroup(id){
+  const group=window._delMap?.[id];
+  if(!group||sessionRenameBusy||!hasValidGhToken())return;
+  const current=storedSessionIdentity(group.base).label;
+  const input=prompt('Nouveau nom de la séance :',current);
+  if(input===null||input.trim()===current)return;
+  let next;
+  try{next=renamedSessionBase(group.base,input);}catch(e){alert(e.message);return;}
+  if(next===group.base)return;
+  sessionRenameBusy=true;
+  const sub=document.getElementById('delete-sub');
+  sub.textContent='Renommage…';
+  try{
+    const names=await commitSessionRename(group,next);
+    if(!hasValidGhToken()||getToken()!==group.token)return;
+    cancelTournoiRefresh();
+    try{
+      localStorage.removeItem('bridge_tournoi_list');
+      const saved=JSON.parse(localStorage.getItem('bridge_state')||'null');
+      if(saved&&Object.hasOwn(names,saved.donnesFichier)){
+        saved.donnesFichier=names[saved.donnesFichier];
+        localStorage.setItem('bridge_state',JSON.stringify(saved));
+      }
+    }catch(e){}
+    if(Object.hasOwn(names,window._donnesFichier))window._donnesFichier=names[window._donnesFichier];
+    if(sessionBase===group.base){sessionBase=next;showSessionName();}
+    try{_visuCache={};}catch(e){}
+    await loadDeleteList();
+  }catch(e){
+    if(hasValidGhToken()&&getToken()===group.token){
+      alert('Renommage : '+e.message+'\nLa liste va être actualisée.');
+      await loadDeleteList();
+    }
+  }finally{sessionRenameBusy=false;}
 }
 
 async function downloadPbn(id){
