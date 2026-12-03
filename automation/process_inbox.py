@@ -24,11 +24,11 @@ def write_json(path, value):
     path.write_text(json.dumps(value,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
 
 def normalized(name):
-    stem=re.sub(r"\.(dup|pbn)$","",name,flags=re.I)
+    stem=re.sub(r"\.(dup|pbn|dlm)$","",name,flags=re.I)
     return unicodedata.normalize("NFC",stem).strip().casefold()
 
 def has_session_date(name):
-    stem=re.sub(r"\.(dup|pbn|json)$","",name,flags=re.I)
+    stem=re.sub(r"\.(dup|pbn|dlm|json)$","",name,flags=re.I)
     for m in re.finditer(r"(?<![0-9])([0-9]{4})[-_]?([0-9]{2})[-_]?([0-9]{2})(?![0-9])",stem):
         y,month,day=map(int,m.groups())
         if not 1900<=y<=2199:
@@ -64,7 +64,7 @@ def collect(root, activated):
             continue
         for i,attachment in enumerate(msg["files"]):
             name=attachment["name"]
-            if not isinstance(name,str) or not re.search(r"\.(dup|pbn)$",name,re.I):
+            if not isinstance(name,str) or not re.search(r"\.(dup|pbn|dlm)$",name,re.I):
                 continue
             entries.append({"key":p.stem+":"+str(i),"received":received,"name":name,"data":attachment.get("data"),"filtered":attachment.get("filtered") is True})
     return entries
