@@ -54,3 +54,30 @@ assert.equal(rows.find(r=>r.key==='m1:1').confirmation,'sent');
 assert.equal(rows.find(r=>r.key==='m1:1').count,30);
 assert.ok(html.includes('🗂 Importer</button>'));
 console.log('Gmail monitor and comps-only tests passed.');
+
+const timerStart=html.indexOf('function gmailMonitorTime(');
+const timerEnd=html.indexOf('async function gmailOptional(',timerStart);
+let tick=1000000;
+const times={textContent:''};
+const timerContext=vm.createContext({
+  Date:{now:()=>tick},
+  document:{getElementById:()=>times},
+  gmailMonitorActive:()=>true,
+  gmailNextCheck:null,gmailCountdownEnabled:false
+});
+vm.runInContext(html.slice(timerStart,timerEnd),timerContext);
+timerContext.setGmailCountdown(true,{startedAt:tick,checkedAt:tick+2000});
+assert.equal(times.textContent,'Prochaine vérif : 05:00');
+tick+=1001;
+timerContext.renderGmailCountdown();
+assert.equal(times.textContent,'Prochaine vérif : 04:59');
+tick+=300000;
+timerContext.renderGmailCountdown();
+assert.equal(times.textContent,'Prochaine vérif : 00:00');
+timerContext.setGmailCountdown(true,{startedAt:1000000,checkedAt:1002000});
+assert.equal(times.textContent,'Prochaine vérif : 00:00','No false reset on unchanged report');
+timerContext.setGmailCountdown(true,{startedAt:tick-2500});
+assert.equal(times.textContent,'Prochaine vérif : 04:58','Recalibrate on actual new check');
+timerContext.setGmailCountdown(false,null);
+assert.equal(times.textContent,'');
+console.log('Countdown tests passed: actual start, local tick, zero hold, real reset and disabled state.');
