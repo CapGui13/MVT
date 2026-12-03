@@ -619,11 +619,8 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <div id="gmail-import-panel" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin:12px 0;">
     <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;">Import automatique Gmail <input type="checkbox" id="gmail-import-enabled" disabled onchange="setGmailImport(this.checked)"></label>
     <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;">Comps only <input type="checkbox" id="gmail-import-comps" disabled onchange="setGmailCompsOnly(this.checked)"></label>
-    <div style="font-size:12px;color:var(--text2);margin-top:5px;">Uniquement les fichiers sans date dans leur nom.</div>
     <div id="gmail-import-status" style="font-size:13px;font-weight:600;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);" role="status">Chargement…</div>
     <div id="gmail-import-times" style="font-size:12px;color:var(--text2);line-height:1.6;margin-top:5px;"></div>
-    <div id="gmail-import-last" style="font-size:12px;line-height:1.6;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);"></div>
-    <details id="gmail-import-history" style="font-size:12px;margin-top:10px;"><summary style="cursor:pointer;">Historique des imports (10 derniers fichiers)</summary><div id="gmail-import-history-list" style="line-height:1.6;margin-top:8px;"></div></details>
   </div>
   <div class="options-list" id="delete-list"></div>
 </div>
@@ -3520,23 +3517,19 @@ async function refreshGmailImport(){
   const comps=document.getElementById('gmail-import-comps');
   const status=document.getElementById('gmail-import-status');
   const times=document.getElementById('gmail-import-times');
-  const last=document.getElementById('gmail-import-last');
-  const history=document.getElementById('gmail-import-history-list');
   try{
     const config=await gmailOptional(GMAIL_IMPORT_CONFIG);
     if(!valid())return;
     if(!config){input.disabled=true;comps.disabled=true;status.textContent='Automatisation non installée.';return;}
     input.checked=config.enabled===true;input.disabled=false;
     comps.checked=config.compsOnly===true;comps.disabled=!input.checked;
-    const [monitor,state,receipts]=await Promise.all([
+    const [monitor,state]=await Promise.all([
       gmailOptional('gmail-import/monitor.json','gmail-monitor'),
-      gmailOptional('gmail-import/state.json'),
-      gmailOptional('gmail-import/notifications.json')
+      gmailOptional('gmail-import/state.json')
     ]);
     if(!valid()||gmailSettingsBusy)return;
-    const rows=gmailMonitorRows(state,monitor,receipts);
+    const rows=gmailMonitorRows(state,monitor,null);
     const pending=rows.filter(r=>r.status==='queued'&&r.received>=Date.parse(config.activatedAt||''));
-    const lastSuccess=rows.find(r=>r.status==='published');
     const age=monitor?.checkedAt?Date.now()-monitor.checkedAt:Infinity;
     if(!input.checked){status.textContent='Désactivé';status.style.color='var(--text2)';}
     else if(!monitor){status.textContent='Suivi en attente de la première vérification';status.style.color='#fbbf24';}
@@ -3554,23 +3547,7 @@ async function refreshGmailImport(){
       }
       if(monitor.notificationError){const n=document.createElement('div');n.textContent='Alerte : erreur lors de l’envoi des confirmations.';n.style.color='#f87171';times.appendChild(n);}
     }
-    const label=r=>({published:'Réussi',duplicate:'Doublon ignoré',filtered:'Filtré (Comps only)',failed:'Échec — nouvelle tentative possible',queued:'Transmis à GitHub'})[r.status]||r.status;
-    const confirmation=r=>r.confirmation==='sent'?' · Confirmation envoyée':r.confirmation==='pending'?' · Envoi en cours / à vérifier':r.confirmation==='waiting'?' · Confirmation en attente':'';
-    last.textContent='';
-    if(lastSuccess){
-      const a=document.createElement('div');a.textContent='Dernier import réussi';a.style.color='var(--text2)';last.appendChild(a);
-      const b=document.createElement('div');b.textContent=lastSuccess.name;b.style.fontWeight='600';last.appendChild(b);
-      const d=document.createElement('div');d.textContent=(lastSuccess.count?lastSuccess.count+' donnes · ':'')+gmailMonitorTime(lastSuccess.publishedAt||lastSuccess.received)+confirmation(lastSuccess);last.appendChild(d);
-    }else last.textContent='Aucun import réussi enregistré.';
-    history.textContent='';
-    for(const r of rows.slice(0,10)){
-      const item=document.createElement('div');item.style.cssText='padding:7px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere;';
-      const name=document.createElement('div');name.textContent=r.name;name.style.fontWeight='600';item.appendChild(name);
-      const detail=document.createElement('div');detail.style.color='var(--text2)';detail.textContent=gmailMonitorTime(r.received)+' · '+label(r)+(r.count?' · '+r.count+' donnes':'')+confirmation(r);item.appendChild(detail);
-      history.appendChild(item);
-    }
-    if(!rows.length)history.textContent='Aucun fichier enregistré.';
-  }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';times.textContent='';last.textContent='';history.textContent='';}}
+  }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';times.textContent='';}}
   finally{gmailMonitorBusy=false;}
 }
 async function saveGmailSettings(change){
@@ -3823,7 +3800,7 @@ function clearPrivateSessionData(){
   // simplement en réaffichant un écran via les DevTools.
   const emptyHtmlIds=[
     'tournoi-list','delete-list','liste-donnes-chips','visu-content',
-    'gen-preview','events-list','gmail-import-times','gmail-import-last','gmail-import-history-list'
+    'gen-preview','events-list','gmail-import-times'
   ];
   emptyHtmlIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
   const emptyTextIds=[
