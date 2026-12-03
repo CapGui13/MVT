@@ -64,7 +64,11 @@ function pollMvt(){
           let data=body.data;
           if(!data&&body.attachmentId)data=Gmail.Users.Messages.Attachments.get('me',item.id,body.attachmentId).data;
           if(!data)throw new Error('Pièce jointe vide');
-          const bytes=Utilities.base64DecodeWebSafe(data);
+          // Gmail peut renvoyer du Base64 URL sans remplissage ou du Base64 standard.
+          const encoded=String(data).replace(/\s/g,'').replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'');
+          if(!/^[A-Za-z0-9+/]+$/.test(encoded)||encoded.length%4===1)throw new Error('Encodage de pièce jointe invalide');
+          const bytes=Utilities.base64Decode(encoded+'='.repeat((4-encoded.length%4)%4));
+          if(body.size!=null && bytes.length!==Number(body.size))throw new Error('Taille de pièce jointe incohérente');
           if(bytes.length>512000)throw new Error('Pièce jointe trop volumineuse');
           files.push({name:p.filename,data:Utilities.base64Encode(bytes)});
         }
