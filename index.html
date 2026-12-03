@@ -3490,6 +3490,23 @@ function gmailMonitorRows(state,monitor,receipts){
   }
   return [...merged.values()].sort((a,b)=>(b.received||0)-(a.received||0));
 }
+function gmailImportStatus(config,monitor,rows,workflowError,now=Date.now()){
+  const green='#4ade80',yellow='#fbbf24',red='#f87171';
+  if(config.enabled!==true)return ['Désactivé','var(--text2)'];
+  if(!monitor)return ['Initialisation',yellow];
+  const activated=Date.parse(config.activatedAt||'');
+  const current=rows.filter(r=>r.received>=activated);
+  const pending=current.filter(r=>r.status==='queued');
+  if(monitor.status==='error')return ['Erreur Gmail',red];
+  if(now-(monitor.checkedAt||0)>12*60000)return ['Vérification en retard',red];
+  if(current.some(r=>r.status==='failed'))return ['Erreur d’import',red];
+  if(workflowError?.failedAt&&pending.some(r=>r.received<=workflowError.failedAt&&(!Array.isArray(workflowError.keys)||workflowError.keys.includes(r.key))))return ['Erreur GitHub',red];
+  if(pending.some(r=>now-r.received>25*60000))return ['Traitement en retard',red];
+  if(monitor.notificationError)return ['Erreur de confirmation',red];
+  if(pending.length)return ['En traitement',yellow];
+  if(monitor.status==='interrupted')return ['En attente',yellow];
+  return ['En attente',green];
+}
 function gmailMonitorTime(ms,now=Date.now()){
   if(!Number.isFinite(ms))return '—';
   const seconds=Math.max(0,Math.ceil((ms-now)/1000));
@@ -3539,21 +3556,15 @@ async function refreshGmailImport(){
     if(!config){input.disabled=true;comps.disabled=true;status.textContent='Automatisation non installée.';setGmailCountdown(false,null);return;}
     input.checked=config.enabled===true;input.disabled=false;
     comps.checked=config.compsOnly===true;comps.disabled=!input.checked;
-    const [monitor,state]=await Promise.all([
+    const [monitor,state,workflowError]=await Promise.all([
       gmailOptional('gmail-import/monitor.json','gmail-monitor'),
-      gmailOptional('gmail-import/state.json')
+      gmailOptional('gmail-import/state.json'),
+      gmailOptional('gmail-import/workflow-error.json','gmail-monitor')
     ]);
     if(!valid()||gmailSettingsBusy)return;
     const rows=gmailMonitorRows(state,monitor,null);
-    const pending=rows.filter(r=>r.status==='queued'&&r.received>=Date.parse(config.activatedAt||''));
-    const age=monitor?.checkedAt?Date.now()-monitor.checkedAt:Infinity;
-    if(!input.checked){status.textContent='Désactivé';status.style.color='var(--text2)';}
-    else if(!monitor){status.textContent='Initialisation';status.style.color='#fbbf24';}
-    else if(monitor.status==='error'||age>12*60000){status.textContent=monitor.status==='error'?'Erreur Gmail':'Vérification en retard';status.style.color='#f87171';}
-    else if(pending.length){status.textContent='En traitement';status.style.color='#fbbf24';}
-    else if(monitor.status==='interrupted'){status.textContent='En attente';status.style.color='#fbbf24';}
-    else if(monitor.notificationError){status.textContent='Erreur de confirmation';status.style.color='#f87171';}
-    else{status.textContent='En attente';status.style.color='#4ade80';}
+    const [label,color]=gmailImportStatus(config,monitor,rows,workflowError);
+    status.textContent=label;status.style.color=color;
     setGmailCountdown(input.checked,monitor);
   }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';setGmailCountdown(false,null);}}
   finally{gmailMonitorBusy=false;}
