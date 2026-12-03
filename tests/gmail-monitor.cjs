@@ -129,7 +129,7 @@ const lifecycle=vm.createContext({
  document:doc,hasValidGhToken:()=>authorized,
  gmailMonitorTimer:null,gmailCountdownTimer:null,gmailMonitorEpoch:0,gmailNextCheck:null,gmailCountdownEnabled:false,
  setInterval:(fn,delay)=>{timers.set(++nextTimer,{fn,delay});return nextTimer;},clearInterval:id=>timers.delete(id),
- refreshGmailImport:()=>{refreshes++;},renderGmailCountdown:()=>{renders++;},
+ refreshGmailImport:()=>{refreshes++;},renderGmailCountdown:()=>{renders++;},renderGmailDiagnostic(){},closeGmailDiagnostic(){},setGmailDiagnostic(){},
  MutationObserver:class{constructor(fn){observerCallback=fn;}observe(node,opts){observed.push(node.id);}}
 });
 vm.runInContext(html.slice(html.indexOf('function gmailMonitorOnScreen('),html.indexOf('function gmailMonitorRows(')),lifecycle);
@@ -146,3 +146,18 @@ screen='s-jeu';observerCallback();assert.equal(timers.size,0,'no polling while a
 screen='s-tournoi';observerCallback();assert.equal(refreshes,3);assert.equal(timers.size,2);
 authorized=false;observerCallback();assert.equal(timers.size,0);
 console.log('Home header and monitor lifecycle tests passed.');
+
+const diagFor=(rows,err=null,mon=healthy,cfg=statusConfig)=>ctx.gmailDiagnosticData(cfg,mon,rows,err,statusNow);
+let diagnostic=diagFor([{...failed,name:'TEST.DLM',errorDetail:'Checksum de donne DLM invalide'}]);
+assert.equal(diagnostic.retryable,true);
+assert.ok(diagnostic.message.includes('TEST.DLM — Checksum de donne DLM invalide'));
+assert.equal(diagFor([published],error).retryable,false);
+diagnostic=diagFor([{...queued,name:'TEST.PBN'}],{...error,stage:'publication',runId:'123'});
+assert.equal(diagnostic.retryable,true);assert.ok(diagnostic.message.includes('Publication sur GitHub'));
+assert.ok(diagnostic.message.includes('123'));
+assert.equal(diagFor([] ,null,{...healthy,status:'error'}).retryable,false);
+assert.equal(diagFor([failed],null,healthy,{...statusConfig,enabled:false}).retryable,false);
+assert.ok(html.includes('onclick="openGmailDiagnostic()"'));
+assert.ok(html.includes('onclick="retryGmailImports()"'));
+assert.ok(html.includes("ghUpload('gmail-import/retry.json'"));
+console.log('Diagnostic tests passed: failed file details, workflow stage, resolution and restricted retry.');
