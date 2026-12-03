@@ -620,6 +620,11 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <button class="back-btn" onclick="goBack()">← Retour</button>
   <p class="section-title">Gérer les fichiers</p>
   <p class="section-sub" id="delete-sub">Chargement...</p>
+  <div id="gmail-import-panel" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin:12px 0;">
+    <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;">Import automatique Gmail <input type="checkbox" id="gmail-import-enabled" disabled onchange="setGmailImport(this.checked)"></label>
+    <div style="font-size:12px;color:var(--text2);margin-top:7px;">Boîte dédiée · DUP/PBN · doublons sur 10 min · calcul des PAR</div>
+    <div id="gmail-import-status" style="font-size:12px;margin-top:8px;" role="status">Chargement…</div>
+  </div>
   <div class="options-list" id="delete-list"></div>
 </div>
 
@@ -642,6 +647,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
       </div>
     </div>
   </div>
+  <div id="session-name" style="font-size:13px;color:var(--text2);overflow-wrap:anywhere;margin:.25rem 0;"></div>
   <div style="flex:1;padding:.5rem 0 2rem;">
     <div class="stats-row">
       <div class="stat" onclick="document.getElementById('pbn-input').click()" style="cursor:pointer;border-color:#166534;background:#052e16;">
@@ -1992,15 +1998,15 @@ checkForUpdate();
     }
     const files=await res.json();
     const donneFichiers=files
-      .filter(f=>f.type==='file' && /^donnes[-_]?\d{4}.*\.json$/i.test(f.name))
+      .filter(f=>f.type==='file' && isSessionFile(f.name) && /\.json$/i.test(f.name))
       .sort((a,b)=>b.name.localeCompare(a.name))
       .map(f=>f.name);
 
     if(!donneFichiers.length){ sub.textContent='Aucun fichier de donnes trouvé.'; return; }
 
     const tous=donneFichiers.map(fname=>{
-      const match=fname.match(/(\d{4}-\d{2}-\d{2})/);
-      const date=match?new Date(match[1]+'T12:00:00'):null;
+      const iso=storedSessionIdentity(fname).date;
+      const date=iso?new Date(iso+'T12:00:00'):null;
       return {fname, date:date?date.toISOString():null};
     });
 
@@ -2055,13 +2061,7 @@ function renderTournoiList(list, sub, tous, counts, getToday){
     btn.className='option-btn';
     const d=date?new Date(date):null;
     const passe=d&&d<today;
-    const match=fname.match(/(\d{4}-\d{2}-\d{2})/);
-    let label='Tournoi';
-    if(match){
-      const dd=new Date(match[1]+'T12:00:00');
-      label=dd.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-      label=label.charAt(0).toUpperCase()+label.slice(1);
-    }
+    const label=escapeHtml(storedSessionIdentity(fname).label);
     const safeId=fname.replace(/[^a-z0-9_-]/gi,'_');
     const countVal=counts[fname];
     const countText=countVal!=null?countVal+' donnes':'…';
@@ -2081,7 +2081,7 @@ async function chargerTournoi(source, fichier, silencieux=false){
     // Préchargement du PBN en arrière-plan, toujours via l'API privée GitHub.
     (async ()=>{
       try{
-        const pbnFname=fichier.replace('.json','.pbn');
+        const pbnFname=fichier.replace(/\.json$/i,'.pbn');
         const cacheKey='gh:'+pbnFname;
         if(!_visuCache[cacheKey]){
           const text=await ghReadTextFile(pbnFname);
@@ -2390,6 +2390,8 @@ addNavListener('btn-next', 1);
 // ── PAR des donnes (s-gen2) ──
 let donnes = {};
 let gameDate = '';
+let sessionBase = '';
+let sessionSourceDate = '';
 let pbnFile = null; // PBN décodé (texte) utilisé par le parseur/visualiseur
 let pbnBytes = null; // octets originaux du PBN, conservés pour un upload fidèle
 let pbnSelectedName = '';
@@ -2411,6 +2413,49 @@ const DAYS = ['Dimanche','Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi']
 const MONTHS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 
 // ─── Date ─────────────────────────────────────────────────────
+// Nommage des séances : compatible avec les fichiers historiques et les noms sans date.
+function validSessionDate(y,m,d) {
+  const dt=new Date(Date.UTC(+y,+m-1,+d));
+  return +y>=1900 && +y<=2199 && dt.getUTCFullYear()===+y && dt.getUTCMonth()===+m-1 && dt.getUTCDate()===+d
+    ? y+'-'+m+'-'+d : '';
+}
+function sessionIdentity(filename) {
+  const stem=String(filename).replace(/\.(pbn|dup|json)$/i,'');
+  const matches=stem.matchAll(/(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)/g);
+  for(const m of matches){
+    const date=validSessionDate(m[1],m[2],m[3]);
+    if(date){
+      const suffix=stem.slice(m.index+m[0].length).match(/^#\d+/)?.[0]||'';
+      return {base:'donnes'+date+suffix,date};
+    }
+  }
+  const clean=stem.replace(/[\/\\\u0000-\u001f\u007f]/g,'_').trim();
+  return {base:clean?'donnes-nom-'+clean:'',date:''};
+}
+function storedSessionIdentity(filename) {
+  const base=filename.replace(/\.(json|pbn)$/i,'');
+  if(base.startsWith('donnes-nom-'))return {base,date:'',label:base.slice('donnes-nom-'.length)};
+  const m=base.match(/^donnes[-_]?(\d{4})-(\d{2})-(\d{2})(.*)$/i);
+  const date=m?validSessionDate(m[1],m[2],m[3]):'';
+  const label=date?new Date(date+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+(m[4]?' '+m[4]:''):base;
+  return {base,date,label:label.charAt(0).toUpperCase()+label.slice(1)};
+}
+function isSessionFile(name) {
+  return /^donnes(?:[-_]?\d{4}.*|-nom-.+)\.(json|pbn)$/i.test(name);
+}
+function publicationBase(base,sourceDate,date,fallbackDate) {
+  return base && date===sourceDate ? base : 'donnes'+(date||fallbackDate);
+}
+function clearGameDate() {
+  gameDate='';
+  document.getElementById('day-of-week').textContent='—';
+  document.getElementById('day-input').value='';
+  document.getElementById('month-display').textContent='—';
+}
+function showSessionName(){
+  const el=document.getElementById('session-name');
+  el.textContent=sessionBase && gameDate===sessionSourceDate ? storedSessionIdentity(sessionBase).label : '';
+}
 function setGameDate(isoDate) {
   gameDate = isoDate;
   const [y,m,d] = isoDate.split('-').map(Number);
@@ -2418,6 +2463,7 @@ function setGameDate(isoDate) {
   document.getElementById('day-of-week').textContent = DAYS[dt.getUTCDay()];
   document.getElementById('day-input').value = String(d).padStart(2,'0');
   document.getElementById('month-display').textContent = MONTHS[m-1];
+  showSessionName();
 }
 
 function shiftDate(delta) {
@@ -2433,7 +2479,7 @@ function onDayInput() {
   if (isNaN(day) || day < 1 || day > 31) {
     document.getElementById('day-of-week').textContent = '—';
     document.getElementById('month-display').textContent = '—';
-    gameDate = ''; return;
+    gameDate = ''; showSessionName(); return;
   }
   const today = new Date();
   let y = today.getFullYear(), m = today.getMonth();
@@ -2640,8 +2686,12 @@ function importPBN(input) {
         if (!donnes[n].ns && !donnes[n].eo && !donnes[n].noteNs && !donnes[n].noteEo) delete donnes[n];
       }
 
-      const dateMatch = file.name.match(/(\d{4})(\d{2})(\d{2})/);
-      if (dateMatch) setGameDate(`${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`);
+      const identity=sessionIdentity(file.name);
+      sessionBase=identity.base;
+      sessionSourceDate=identity.date;
+      if(identity.date) setGameDate(identity.date);
+      else clearGameDate();
+      showSessionName();
       buildTable();
       updateTokenIndicator();
       toast('✓ ' + filled + ' par(s) importé(s) depuis ' + file.name);
@@ -3392,8 +3442,8 @@ async function publish(){
     if(gameDate) sorted['date']=gameDate;
     Object.keys(donnes).map(Number).sort((a,b)=>a-b).forEach(k=>{ sorted[k]=donnes[k]; });
     const dateStr=gameDate||`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}-${String(new Date().getDate()).padStart(2,'0')}`;
-    const jsonFname = `donnes${dateStr}.json`;
-    const pbnFname = jsonFname.replace('.json','.pbn');
+    const jsonFname = publicationBase(sessionBase,sessionSourceDate,gameDate,dateStr)+'.json';
+    const pbnFname = jsonFname.replace(/\.json$/i,'.pbn');
     const jsonStr = JSON.stringify(sorted,null,2);
     const hasLocalPbn = !!(pbnFile && pbnBytes && pbnBytes.length);
 
@@ -3431,7 +3481,35 @@ async function publish(){
 buildTable();
 
 // ── Gestion des fichiers ──
+const GMAIL_IMPORT_CONFIG='gmail-import/config.json';
+async function refreshGmailImport(){
+  const input=document.getElementById('gmail-import-enabled');
+  const status=document.getElementById('gmail-import-status');
+  input.disabled=true; input.checked=false;
+  if(!hasValidGhToken()){status.textContent='Accès arbitre requis.';return;}
+  try{
+    let config;
+    try{config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);}
+    catch(e){if(!String(e.message).includes('404'))throw e; status.textContent='Automatisation non installée.';return;}
+    input.checked=config.enabled===true;
+    input.disabled=false;
+    status.textContent=input.checked?'Activé — la boîte doit avoir son déclencheur installé.':'Désactivé.';
+  }catch(e){status.textContent='État indisponible : '+e.message;}
+}
+async function setGmailImport(enabled){
+  const input=document.getElementById('gmail-import-enabled');
+  const status=document.getElementById('gmail-import-status');
+  input.disabled=true;status.textContent='Enregistrement…';
+  try{
+    const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
+    const next={...config,enabled:!!enabled,activatedAt:enabled?new Date().toISOString():config.activatedAt||null};
+    const result=await ghUpload(GMAIL_IMPORT_CONFIG,JSON.stringify(next,null,2));
+    if(!result.ok)throw new Error(result.msg);
+  }catch(e){alert('Import Gmail : '+e.message);}
+  await refreshGmailImport();
+}
 async function loadDeleteList(){
+  void refreshGmailImport();
   const list=document.getElementById('delete-list');
   const sub=document.getElementById('delete-sub');
   list.innerHTML='';
@@ -3449,7 +3527,7 @@ async function loadDeleteList(){
     if(!res.ok) throw new Error(`Erreur ${res.status}`);
     const files=await res.json();
     const donneFiles=files
-      .filter(f=>f.type==='file'&&/^donnes[-_]?\d{4}.*\.(json|pbn)$/i.test(f.name))
+      .filter(f=>f.type==='file'&&isSessionFile(f.name))
       .sort((a,b)=>b.name.localeCompare(a.name));
     if(!donneFiles.length){sub.textContent='Aucun fichier trouvé.';return;}
     sub.textContent=donneFiles.length+' fichier(s) sur '+user+'/'+repo;
@@ -3462,8 +3540,8 @@ async function loadDeleteList(){
     window._delMap={};
     const today=new Date(); today.setHours(0,0,0,0);
     const entries=Object.entries(groups).map(([base,gfiles])=>{
-      const dm=base.match(/(\d{4})-(\d{2})-(\d{2})/);
-      const date=dm?new Date(dm[1]+'-'+dm[2]+'-'+dm[3]+'T12:00:00'):null;
+      const iso=storedSessionIdentity(base).date;
+      const date=iso?new Date(iso+'T12:00:00'):null;
       return {base,gfiles,date};
     });
     const futurs=entries.filter(x=>!x.date||x.date>=today).sort((a,b)=>(a.date||0)-(b.date||0));
@@ -3471,11 +3549,7 @@ async function loadDeleteList(){
     const tries=[...futurs,...passes];
     let html='';
     tries.forEach(({base,gfiles,date},i)=>{
-      let label=base;
-      if(date){
-        label=date.toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-        label=label.charAt(0).toUpperCase()+label.slice(1);
-      }
+      const label=storedSessionIdentity(base).label;
       const passe=date&&date<today;
       const jsonFile = gfiles.find(f => /\.json$/i.test(f.name));
       const pbnFile = gfiles.find(f => /\.pbn$/i.test(f.name));
@@ -3554,10 +3628,7 @@ function openGen2Fresh(){
   donnes={};
   resetLocalPbn();
   window._donnesFichier=null;
-  gameDate='';
-  document.getElementById('day-of-week').textContent='—';
-  document.getElementById('day-input').value='';
-  document.getElementById('month-display').textContent='—';
+  sessionBase=''; sessionSourceDate=''; clearGameDate(); showSessionName();
   document.getElementById('s-gen2').classList.remove('compact-notes');
   buildTable();
   updateTokenIndicator();
@@ -3585,9 +3656,10 @@ async function openGen2FromFile(id){
       }
     });
     // Extraire et appliquer la date depuis le nom du fichier
-    const dm=g.fname.match(/(\d{4})-(\d{2})-(\d{2})/);
-    if(dm) setGameDate(`${dm[1]}-${dm[2]}-${dm[3]}`);
-    else { gameDate=''; document.getElementById('day-of-week').textContent='—'; document.getElementById('day-input').value=''; document.getElementById('month-display').textContent='—'; }
+    const identity=storedSessionIdentity(g.fname);
+    sessionBase=identity.base; sessionSourceDate=identity.date;
+    if(identity.date) setGameDate(identity.date); else clearGameDate();
+    showSessionName();
     document.getElementById('s-gen2').classList.add('compact-notes');
     buildTable();
     updateTokenIndicator();
@@ -3670,7 +3742,7 @@ function clearPrivateSessionData(){
   emptyHtmlIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
   const emptyTextIds=[
     'tournoi-sub','delete-sub','liste-donnes-count','visu-ctr',
-    'gen-status','donnes-status'
+    'gen-status','donnes-status','session-name','gmail-import-status'
   ];
   emptyTextIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent=''; });
   const resume=document.getElementById('s-tournoi-resume');
@@ -3680,7 +3752,8 @@ function clearPrivateSessionData(){
   const genInput=document.getElementById('gen-input'); if(genInput) genInput.value='';
   const donnesInput=document.getElementById('donnes-input'); if(donnesInput) donnesInput.value='';
   const pbnInput=document.getElementById('pbn-input'); if(pbnInput) pbnInput.value='';
-  try{ gameDate=''; }catch(e){}
+  try{ gameDate=''; sessionBase=''; sessionSourceDate=''; }catch(e){}
+  const gmailToggle=document.getElementById('gmail-import-enabled'); if(gmailToggle){gmailToggle.checked=false;gmailToggle.disabled=true;}
   try{ buildTable(); }catch(e){}
   updateListeDonnesBtn();
 }
