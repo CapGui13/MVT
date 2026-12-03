@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const html=fs.readFileSync('index.html','utf8');
+assert.ok(html.includes("[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')"),'PBN and JSON are displayed in separate blocks, in this order');
 const calls=[];
 let authorized=true,headConflict=false,tree=[],state=null;
 const ctx=vm.createContext({
