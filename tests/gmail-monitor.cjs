@@ -161,3 +161,31 @@ assert.ok(html.includes('onclick="openGmailDiagnostic()"'));
 assert.ok(html.includes('onclick="retryGmailImports()"'));
 assert.ok(html.includes("ghUpload('gmail-import/retry.json'"));
 console.log('Diagnostic tests passed: failed file details, workflow stage, resolution and restricted retry.');
+
+let created=0,deleted=0,order=[];
+const previousTrigger={getHandlerFunction:()=> 'pollMvt'};
+ctx.ScriptApp={
+  getProjectTriggers:()=>[previousTrigger,{getHandlerFunction:()=> 'unrelated'}],
+  newTrigger:name=>{assert.equal(name,'pollMvt');return {timeBased:()=>({everyMinutes:n=>{assert.equal(n,5);return {create:()=>{created++;order.push('create');}};}})};},
+  deleteTrigger:t=>{assert.equal(t,previousTrigger);deleted++;order.push('delete');}
+};
+props.set('MVT_LAST_CHECK_START',String(now-2000));
+assert.equal(ctx.pollMvt(now-1000),'checked');
+assert.deepEqual(order,['create','delete'],'Keep previous trigger until new schedule created');
+assert.equal(ctx.pollMvt(now-1000),'already-checked','Repeated request does not restart trigger');
+assert.equal(created,1);assert.equal(deleted,1);
+assert.equal(read('gmail-import/monitor.json','gmail-monitor').manualCheckReady,true);
+ctx.ScriptApp.newTrigger=()=>{throw new Error('Scheduling failed');};
+assert.throws(()=>ctx.resetMvtTrigger(),/Scheduling failed/);
+assert.equal(deleted,1,'Failed creation preserves old trigger');
+const checkStart=html.indexOf('function gmailCheckState('),checkEnd=html.indexOf('function renderGmailCheck(',checkStart);
+vm.runInContext(html.slice(checkStart,checkEnd),ctx);
+const checkState=(enabled,monitor,pending,t)=>JSON.parse(JSON.stringify(ctx.gmailCheckState(enabled,monitor,pending,t)));
+assert.equal(checkState(true,{manualCheckReady:true,startedAt:100},200,300).pending,true);
+assert.equal(checkState(true,{manualCheckReady:true,startedAt:200},200,300).completed,true);
+assert.equal(checkState(true,{manualCheckReady:true,startedAt:100},200,120201).expired,true);
+assert.equal(checkState(false,{manualCheckReady:true},null,300).ready,false);
+assert.equal(checkState(true,{},null,300).ready,false);
+assert.ok(homeTimes<html.indexOf('id="gmail-import-check"',homeTimes)&&html.indexOf('id="gmail-import-check"',homeTimes)<importButton);
+assert.ok(html.includes("ghUpload('gmail-import/check.json'"));
+console.log('Manual check tests passed: actual schedule reset, replay prevention, trigger safety, confirmed timer and restricted UI.');

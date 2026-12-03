@@ -150,21 +150,29 @@ function writeMonitor(report){
   if(remote)payload.sha=remote.sha;
   github(path,'put',payload);
 }
-function pollMvt(){
+function pollMvt(event){
+  // Installable triggers pass an event object; only the authenticated webhook passes a manual request.
+  const manual=typeof event==='number'?event:null;
   const lock=LockService.getScriptLock();
-  if(!lock.tryLock(1000))return;
+  if(!lock.tryLock(manual===null?1000:20000))return 'busy';
   let report=null;
   try{
     const config=privateJson('gmail-import/config.json');
-    if(!config || config.enabled!==true)return;
-    report={startedAt:Date.now(),status:'ok',recent:[],queued:0,filtered:0,detected:0};
+    if(!config || config.enabled!==true)return 'disabled';
+    const props=PropertiesService.getScriptProperties();
+    if(manual!==null&&Number(props.getProperty('MVT_LAST_CHECK_START')||0)>=manual)return 'already-checked';
+    report={startedAt:Date.now(),status:'ok',recent:[],queued:0,filtered:0,detected:0,manualCheckReady:true};
     const profile=Gmail.Users.getProfile('me');
     if(profile.emailAddress.toLowerCase()!==config.email.toLowerCase())throw new Error('Compte Gmail incorrect');
+    if(manual!==null){
+      resetMvtTrigger();
+      report.startedAt=Date.now();
+    }
+    props.setProperty('MVT_LAST_CHECK_START',String(report.startedAt));
     // La notification ne doit jamais bloquer la réception des nouveaux fichiers.
     try{notifyMvt(config);}catch(e){report.notificationError=true;console.warn('Notification MVT : '+e.message);}
     const activated=Date.parse(config.activatedAt);
     if(!Number.isFinite(activated))throw new Error('Date d’activation invalide');
-    const props=PropertiesService.getScriptProperties();
     const previous=Number(props.getProperty('MVT_CURSOR')||0);
     const start=Math.max(activated,previous-WINDOW_MS);
     const now=Date.now();
@@ -223,6 +231,7 @@ function pollMvt(){
     }
     props.setProperty('MVT_CURSOR',String(now));
     console.log('Messages à importer : '+messages.length+' ; transmis à GitHub : '+queued);
+    return 'checked';
   }catch(e){if(report){report.status='error';report.error='Échec de la vérification Gmail (voir le journal Apps Script).';}throw e;}
   finally{
     if(report){report.checkedAt=Date.now();try{writeMonitor(report);}catch(e){console.warn('Suivi MVT indisponible : '+e.message);}}
@@ -233,17 +242,21 @@ function installMvtTrigger(){
   const config=privateJson('gmail-import/config.json');
   if(!config)throw new Error('Configuration privée absente');
   if(Gmail.Users.getProfile('me').emailAddress.toLowerCase()!==config.email.toLowerCase())throw new Error('Connecte le compte Gmail prévu');
-  for(const trigger of ScriptApp.getProjectTriggers()){
-    if(trigger.getHandlerFunction()==='pollMvt')ScriptApp.deleteTrigger(trigger);
-  }
+  resetMvtTrigger();
+}
+function resetMvtTrigger(){
+  const old=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='pollMvt');
+  // Create first: if Google rejects the new trigger, retain the previous schedule.
   ScriptApp.newTrigger('pollMvt').timeBased().everyMinutes(5).create();
+  for(const trigger of old)ScriptApp.deleteTrigger(trigger);
 }
 
 // Web app: execute as the dedicated Gmail account; authenticate POSTs
 // independently of Google login with a timestamped HMAC. No mail data or
 // recipient is accepted from the caller.
-function mvtWebhookSignature(timestamp,runId,secret){
-  return Utilities.computeHmacSha256Signature('mvt-notify-v1\n'+timestamp+'\n'+runId,secret,Utilities.Charset.UTF_8)
+function mvtWebhookSignature(timestamp,runId,secret,action='notify',requestedAt=''){
+  const payload='mvt-'+action+'-v1\n'+timestamp+'\n'+runId+(action==='check'?'\n'+requestedAt:'');
+  return Utilities.computeHmacSha256Signature(payload,secret,Utilities.Charset.UTF_8)
     .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
 function mvtWebhookEqual(a,b){
@@ -251,9 +264,10 @@ function mvtWebhookEqual(a,b){
   let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
 }
 function mvtWebhookAuthorized(request,secret,now){
-  if(typeof secret!=='string'||secret.length<32||!request||request.action!=='notify'||typeof request.timestamp!=='string'||!/^\d{13}$/.test(request.timestamp)||typeof request.runId!=='string'||!/^\d{1,30}$/.test(request.runId)||typeof request.signature!=='string'||!/^[a-f0-9]{64}$/.test(request.signature))return false;
+  if(typeof secret!=='string'||secret.length<32||!request||!['notify','check'].includes(request.action)||typeof request.timestamp!=='string'||!/^\d{13}$/.test(request.timestamp)||typeof request.runId!=='string'||!/^\d{1,30}$/.test(request.runId)||typeof request.signature!=='string'||!/^[a-f0-9]{64}$/.test(request.signature))return false;
   if(Math.abs(now-Number(request.timestamp))>5*60000)return false;
-  return mvtWebhookEqual(request.signature,mvtWebhookSignature(request.timestamp,request.runId,secret));
+  if(request.action==='check'&&(typeof request.requestedAt!=='string'||!/^\d{13}$/.test(request.requestedAt)||Math.abs(now-Number(request.requestedAt))>5*60000))return false;
+  return mvtWebhookEqual(request.signature,mvtWebhookSignature(request.timestamp,request.runId,secret,request.action,request.requestedAt));
 }
 function mvtWebhookResponse(ok,status){
   return ContentService.createTextOutput(JSON.stringify({ok,status})).setMimeType(ContentService.MimeType.JSON);
@@ -267,6 +281,15 @@ function doPost(e){
     const secret=PropertiesService.getScriptProperties().getProperty('MVT_WEBHOOK_SECRET');
     if(!mvtWebhookAuthorized(request,secret,Date.now()))return mvtWebhookResponse(false,'unauthorized');
   }catch(err){return mvtWebhookResponse(false,'invalid');}
+  if(request.action==='check'){
+    try{
+      const status=pollMvt(Number(request.requestedAt));
+      return mvtWebhookResponse(['checked','already-checked','disabled'].includes(status),status||'interrupted');
+    }catch(err){
+      console.warn('Vérification manuelle MVT : échec.');
+      return mvtWebhookResponse(false,'failed');
+    }
+  }
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(20000))return mvtWebhookResponse(false,'busy');
   try{
