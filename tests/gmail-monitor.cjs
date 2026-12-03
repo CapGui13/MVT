@@ -1,0 +1,56 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const script=fs.readFileSync('automation/gmail-apps-script.gs','utf8');
+const html=fs.readFileSync('index.html','utf8');
+const files=new Map(),props=new Map(),downloads=[];
+const now=Date.parse('2026-12-03T11:00:00Z');
+class Clock extends Date{static now(){return now;}}
+const b64=x=>Buffer.from(x).toString('base64');
+const ctx=vm.createContext({Date:Clock,console:{log(){},warn(){}},Utilities:{
+  base64Decode:s=>Buffer.from(s,'base64'),base64Encode:b64,
+  newBlob:v=>({getBytes:()=>Buffer.from(v),getDataAsString:()=>Buffer.from(v).toString('utf8')})
+},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},
+Gmail:{Users:{getProfile:()=>({emailAddress:'ffbwatch13@gmail.com'}),Messages:{list:()=>({messages:[{id:'m1'}]})}}}});
+vm.runInContext(script,ctx);
+const put=(path,data,ref='main')=>files.set(ref+'/'+path,{sha:'1',content:b64(JSON.stringify(data))});
+const read=(path,ref='main')=>JSON.parse(Buffer.from(files.get(ref+'/'+path).content,'base64'));
+ctx.github=(p,m,b,ref='main')=>{
+  if(m==='put'){
+    const key=b.branch+'/'+p,old=files.get(key);
+    assert.equal(b.sha,old?.sha);
+    const item={sha:String(Number(old?.sha||0)+1),content:b.content};
+    files.set(key,item);return {content:{sha:item.sha}};
+  }
+  return files.get(ref+'/'+p)||null;
+};
+ctx.gmailJson=path=>{
+  if(path.includes('format=full'))return {internalDate:String(now-1000),payload:{parts:[
+    {filename:'RDF20261209#1.dup',body:{size:3,attachmentId:'dated'}},
+    {filename:'FCSMP2S1.dup',body:{size:3,attachmentId:'comp'}}
+  ]}};
+  downloads.push(path);
+  return {data:'YWJj'};
+};
+const config={enabled:true,email:'ffbwatch13@gmail.com',activatedAt:'2026-12-03T10:00:00Z',compsOnly:true};
+put('gmail-import/config.json',config);
+for(const [name,expected] of [['RDF20261209#1.dup',true],['RDF20260602A.DUP',true],['2024-02-29.pbn',true],['20260230.dup',false],['FCSMP2S1.dup',false],['1202612093.pbn',false]])assert.equal(ctx.hasSessionDate(name),expected,name);
+ctx.pollMvt();
+const message=read('gmail-import/inbox/m1.json');
+assert.deepEqual(message.files,[{name:'RDF20261209#1.dup',filtered:true},{name:'FCSMP2S1.dup',data:'YWJj'}]);
+assert.deepEqual(downloads,['messages/m1/attachments/comp']);
+let report=read('gmail-import/monitor.json','gmail-monitor');
+assert.equal(report.status,'ok');assert.equal(report.queued,1);assert.equal(report.filtered,1);
+assert.equal(report.recent.length,2);
+assert.equal(files.has('main/gmail-import/monitor.json'),false);
+ctx.pollMvt();
+report=read('gmail-import/monitor.json','gmail-monitor');
+assert.equal(report.queued,0);assert.equal(report.recent.length,2);
+const start=html.indexOf('function gmailMonitorRows('),end=html.indexOf('function gmailMonitorTime(',start);
+vm.runInContext(html.slice(start,end),ctx);
+const rows=ctx.gmailMonitorRows({entries:{'m1:1':{status:'published',name:'FCSMP2S1.dup',notification:{kind:'published',count:30}}}},report,{MVTREFm1A1OK:{status:'sent'}});
+assert.equal(rows.find(r=>r.key==='m1:0').status,'filtered');
+assert.equal(rows.find(r=>r.key==='m1:1').confirmation,'sent');
+assert.equal(rows.find(r=>r.key==='m1:1').count,30);
+assert.ok(html.includes('🗂 Importer</button>'));
+console.log('Gmail monitor and comps-only tests passed.');

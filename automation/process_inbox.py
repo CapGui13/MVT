@@ -27,6 +27,19 @@ def normalized(name):
     stem=re.sub(r"\.(dup|pbn)$","",name,flags=re.I)
     return unicodedata.normalize("NFC",stem).strip().casefold()
 
+def has_session_date(name):
+    stem=re.sub(r"\.(dup|pbn|json)$","",name,flags=re.I)
+    for m in re.finditer(r"(?<![0-9])([0-9]{4})[-_]?([0-9]{2})[-_]?([0-9]{2})(?![0-9])",stem):
+        y,month,day=map(int,m.groups())
+        if not 1900<=y<=2199:
+            continue
+        try:
+            dt.date(y,month,day)
+            return True
+        except ValueError:
+            pass
+    return False
+
 def group_entries(entries):
     groups=[]
     by_name={}
@@ -53,7 +66,7 @@ def collect(root, activated):
             name=attachment["name"]
             if not isinstance(name,str) or not re.search(r"\.(dup|pbn)$",name,re.I):
                 continue
-            entries.append({"key":p.stem+":"+str(i),"received":received,"name":name,"data":attachment["data"]})
+            entries.append({"key":p.stem+":"+str(i),"received":received,"name":name,"data":attachment.get("data"),"filtered":attachment.get("filtered") is True})
     return entries
 
 def choose_base(root,base):
@@ -109,8 +122,19 @@ def process(root):
     state=read_json(state_path,{"entries":{}})
     records=state["entries"]
     entries=collect(root,activated)
-    published=duplicates=failures=0
-    for group in group_entries(entries):
+    published=duplicates=failures=filtered=0
+    eligible=[]
+    for e in entries:
+        previous=records.get(e["key"],{})
+        status=previous.get("status")
+        if status=="filtered":
+            continue
+        if status not in ("published","duplicate") and (e["filtered"] or (config.get("compsOnly") is True and has_session_date(e["name"]))):
+            records[e["key"]]={"status":"filtered","name":e["name"],"received":e["received"]}
+            filtered+=1
+            continue
+        eligible.append(e)
+    for group in group_entries(eligible):
         existing=next((e for e in group if records.get(e["key"],{}).get("status")=="published"),None)
         if existing is None:
             for e in group:
@@ -118,10 +142,10 @@ def process(root):
                     base,count,date=publish(root,e)
                 except Exception as err:
                     # Pas de contenu de donne, nom ni pièce jointe dans les logs.
-                    records[e["key"]]={"status":"failed","error":type(err).__name__}
+                    records[e["key"]]={"status":"failed","error":type(err).__name__,"name":e["name"],"received":e["received"]}
                     failures+=1
                     continue
-                records[e["key"]]={"status":"published","base":base,"notification":{"kind":"published","name":e["name"],"count":count,"date":date}}
+                records[e["key"]]={"status":"published","base":base,"name":e["name"],"received":e["received"],"publishedAt":int(dt.datetime.now(dt.timezone.utc).timestamp()*1000),"notification":{"kind":"published","name":e["name"],"count":count,"date":date}}
                 existing=e
                 published+=1
                 break
@@ -134,10 +158,14 @@ def process(root):
                 if e["key"]!=existing["key"] and records.get(e["key"],{}).get("status")!="published":
                     if records.get(e["key"],{}).get("status")!="duplicate":
                         duplicates+=1
-                    records[e["key"]]={"status":"duplicate","of":existing["key"]}
+                    records[e["key"]]={"status":"duplicate","of":existing["key"],"name":e["name"],"received":e["received"]}
+    for e in entries:
+        if e['key'] in records:
+            records[e['key']].setdefault('name',e['name'])
+            records[e['key']].setdefault('received',e['received'])
     if entries:
         write_json(state_path,state)
-    print(f"Publications : {published} ; doublons : {duplicates} ; tentatives échouées : {failures}")
+    print(f"Publications : {published} ; doublons : {duplicates} ; tentatives échouées : {failures} ; filtrés : {filtered}")
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
