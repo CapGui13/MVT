@@ -75,3 +75,12 @@ put('gmail-import/config.json',{...config,enabled:false});
 assert.equal(post(request).status,'disabled');assert.equal(notifyCount,2);
 assert.equal(releaseCount,3);
 console.log('Signed webhook tests passed: HMAC, expiry, locking, replay, disabled import.');
+
+let manualCalls=[];
+ctx.pollMvt=t=>{manualCalls.push(t);return 'checked';};
+const check={action:'check',timestamp:String(now),runId:'124',requestedAt:String(now-1000)};
+check.signature=crypto.createHmac('sha256',secret).update('mvt-check-v1\n'+check.timestamp+'\n'+check.runId+'\n'+check.requestedAt).digest('hex');
+assert.equal(post({...request,action:'check',requestedAt:check.requestedAt}).status,'unauthorized');
+assert.equal(post({...check,requestedAt:String(now-2000)}).status,'unauthorized');
+assert.equal(post(check).ok,true);assert.deepEqual(manualCalls,[now-1000]);
+console.log('Manual webhook tests passed: signed action separation and timestamp binding.');
