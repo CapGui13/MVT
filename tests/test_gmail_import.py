@@ -1,12 +1,15 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
 from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich
-from process_inbox import group_entries,process,has_session_date
+from process_inbox import group_entries,process,has_session_date,failure_detail
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
 PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
 def dup():
     return b"".join(f"{n:02}".encode() for n in range(1,40))+b" "*68+b" "*10
 class Test(unittest.TestCase):
+    def test_safe_failure_detail(self):
+        self.assertEqual(failure_detail(ValueError("Checksum de donne DLM invalide")),"Checksum de donne DLM invalide")
+        self.assertNotIn("SECRET",failure_detail(ValueError("SECRET")))
     def test_formats(self):
         self.assertEqual(read_pbn(PBN),read_dup(dup()))
         with self.assertRaises(ValueError):read_dup(dup()[:-1])
@@ -60,6 +63,7 @@ class Test(unittest.TestCase):
             process(root)
             state=json.loads((inbox.parent/"state.json").read_text())["entries"]
             self.assertEqual(state["a:0"]["notification"],{"kind":"failed","name":"FAIL.dup","notBefore":first+600000})
+            self.assertEqual(state["a:0"]["errorDetail"],"Format DUP 156 octets non reconnu")
             self.assertNotIn("notification",state["b:0"])
             process(root)
             self.assertEqual(json.loads((inbox.parent/"state.json").read_text())["entries"],state)

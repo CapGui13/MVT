@@ -112,6 +112,54 @@ def publish(root,entry):
         raise
     return base, len(boards), identity['date']
 
+# Only deliberately authored validation messages may enter the private diagnostic.
+SAFE_ERRORS={
+    "Format Deal invalide",
+    "Quatre mains requises",
+    "Quatre couleurs requises",
+    "Treize cartes par main requises",
+    "Carte invalide ou dupliquée",
+    "Jeu incomplet",
+    "Numéro hors capacité MVT (1 à 40)",
+    "Donneur invalide",
+    "Vulnérabilité invalide",
+    "Donne PBN incomplète",
+    "Tag PBN répété",
+    "Donne PBN non reconnue",
+    "Format DUP 156 octets non reconnu",
+    "Numérotation DUP invalide",
+    "Numérotation DUP contradictoire",
+    "Nombre de donnes DUP incohérent",
+    "Cartes DUP non numériques",
+    "Cartes DUP incohérentes",
+    "Contrôle DGE invalide",
+    "BRI et DGE contradictoires",
+    "Aucune donne ou numéros répétés",
+    "En-tête DLM non reconnu",
+    "Paramètre DLM manquant ou répété",
+    "Plage DLM hors capacité MVT (1 à 40)",
+    "DLM chiffré non pris en charge",
+    "Donne ou compteur DLM répété",
+    "Donne DLM incomplète ou illisible",
+    "Checksum de donne DLM invalide",
+    "Format non pris en charge",
+    "PAR DDS absent",
+    "Scores PAR incohérents",
+    "Table DDS invalide",
+    "Nom de publication invalide",
+    "Nom de publication trop long",
+    "Numéros de donnes divergents",
+}
+def failure_detail(err):
+    if isinstance(err,ValueError) and str(err) in SAFE_ERRORS:
+        return str(err)
+    return {
+        "Error":"Encodage de la pièce jointe invalide",
+        "CalledProcessError":"Échec de la transformation JSON",
+        "OSError":"Erreur de lecture ou d’écriture",
+        "JSONDecodeError":"Données JSON invalides",
+    }.get(type(err).__name__,"Erreur du moteur : "+type(err).__name__)
+
 def process(root):
     config=read_json(root/"gmail-import/config.json",{})
     if config.get("enabled") is not True:
@@ -142,7 +190,7 @@ def process(root):
                     base,count,date=publish(root,e)
                 except Exception as err:
                     # Pas de contenu de donne, nom ni pièce jointe dans les logs.
-                    records[e["key"]]={"status":"failed","error":type(err).__name__,"name":e["name"],"received":e["received"]}
+                    records[e["key"]]={"status":"failed","error":type(err).__name__,"errorDetail":failure_detail(err),"name":e["name"],"received":e["received"]}
                     failures+=1
                     continue
                 records[e["key"]]={"status":"published","base":base,"name":e["name"],"received":e["received"],"publishedAt":int(dt.datetime.now(dt.timezone.utc).timestamp()*1000),"notification":{"kind":"published","name":e["name"],"count":count,"date":date}}
