@@ -620,6 +620,11 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <button class="back-btn" onclick="goBack()">← Retour</button>
   <p class="section-title">Gérer les fichiers</p>
   <p class="section-sub" id="delete-sub">Chargement...</p>
+  <div id="gmail-import-panel" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin:12px 0;">
+    <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;">Import automatique Gmail <input type="checkbox" id="gmail-import-enabled" disabled onchange="setGmailImport(this.checked)"></label>
+    <div style="font-size:12px;color:var(--text2);margin-top:7px;">Boîte dédiée · DUP/PBN · doublons sur 10 min · calcul des PAR</div>
+    <div id="gmail-import-status" style="font-size:12px;margin-top:8px;" role="status">Chargement…</div>
+  </div>
   <div class="options-list" id="delete-list"></div>
 </div>
 
@@ -3476,7 +3481,35 @@ async function publish(){
 buildTable();
 
 // ── Gestion des fichiers ──
+const GMAIL_IMPORT_CONFIG='gmail-import/config.json';
+async function refreshGmailImport(){
+  const input=document.getElementById('gmail-import-enabled');
+  const status=document.getElementById('gmail-import-status');
+  input.disabled=true; input.checked=false;
+  if(!hasValidGhToken()){status.textContent='Accès arbitre requis.';return;}
+  try{
+    let config;
+    try{config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);}
+    catch(e){if(!String(e.message).includes('404'))throw e; status.textContent='Automatisation non installée.';return;}
+    input.checked=config.enabled===true;
+    input.disabled=false;
+    status.textContent=input.checked?'Activé — la boîte doit avoir son déclencheur installé.':'Désactivé.';
+  }catch(e){status.textContent='État indisponible : '+e.message;}
+}
+async function setGmailImport(enabled){
+  const input=document.getElementById('gmail-import-enabled');
+  const status=document.getElementById('gmail-import-status');
+  input.disabled=true;status.textContent='Enregistrement…';
+  try{
+    const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
+    const next={...config,enabled:!!enabled,activatedAt:enabled?new Date().toISOString():config.activatedAt||null};
+    const result=await ghUpload(GMAIL_IMPORT_CONFIG,JSON.stringify(next,null,2));
+    if(!result.ok)throw new Error(result.msg);
+  }catch(e){alert('Import Gmail : '+e.message);}
+  await refreshGmailImport();
+}
 async function loadDeleteList(){
+  void refreshGmailImport();
   const list=document.getElementById('delete-list');
   const sub=document.getElementById('delete-sub');
   list.innerHTML='';
@@ -3709,7 +3742,7 @@ function clearPrivateSessionData(){
   emptyHtmlIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
   const emptyTextIds=[
     'tournoi-sub','delete-sub','liste-donnes-count','visu-ctr',
-    'gen-status','donnes-status'
+    'gen-status','donnes-status','session-name','gmail-import-status'
   ];
   emptyTextIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent=''; });
   const resume=document.getElementById('s-tournoi-resume');
@@ -3720,6 +3753,7 @@ function clearPrivateSessionData(){
   const donnesInput=document.getElementById('donnes-input'); if(donnesInput) donnesInput.value='';
   const pbnInput=document.getElementById('pbn-input'); if(pbnInput) pbnInput.value='';
   try{ gameDate=''; sessionBase=''; sessionSourceDate=''; }catch(e){}
+  const gmailToggle=document.getElementById('gmail-import-enabled'); if(gmailToggle){gmailToggle.checked=false;gmailToggle.disabled=true;}
   try{ buildTable(); }catch(e){}
   updateListeDonnesBtn();
 }
