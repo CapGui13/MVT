@@ -238,3 +238,53 @@ function installMvtTrigger(){
   }
   ScriptApp.newTrigger('pollMvt').timeBased().everyMinutes(5).create();
 }
+
+// Web app: execute as the dedicated Gmail account; authenticate POSTs
+// independently of Google login with a timestamped HMAC. No mail data or
+// recipient is accepted from the caller.
+function mvtWebhookSignature(timestamp,runId,secret){
+  return Utilities.computeHmacSha256Signature('mvt-notify-v1\n'+timestamp+'\n'+runId,secret,Utilities.Charset.UTF_8)
+    .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
+}
+function mvtWebhookEqual(a,b){
+  if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;
+  let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;
+}
+function mvtWebhookAuthorized(request,secret,now){
+  if(typeof secret!=='string'||secret.length<32||!request||request.action!=='notify'||typeof request.timestamp!=='string'||!/^\d{13}$/.test(request.timestamp)||typeof request.runId!=='string'||!/^\d{1,30}$/.test(request.runId)||typeof request.signature!=='string'||!/^[a-f0-9]{64}$/.test(request.signature))return false;
+  if(Math.abs(now-Number(request.timestamp))>5*60000)return false;
+  return mvtWebhookEqual(request.signature,mvtWebhookSignature(request.timestamp,request.runId,secret));
+}
+function mvtWebhookResponse(ok,status){
+  return ContentService.createTextOutput(JSON.stringify({ok,status})).setMimeType(ContentService.MimeType.JSON);
+}
+function doPost(e){
+  let request;
+  try{
+    const body=e?.postData?.contents;
+    if(typeof body!=='string'||body.length>1024)return mvtWebhookResponse(false,'invalid');
+    request=JSON.parse(body);
+    const secret=PropertiesService.getScriptProperties().getProperty('MVT_WEBHOOK_SECRET');
+    if(!mvtWebhookAuthorized(request,secret,Date.now()))return mvtWebhookResponse(false,'unauthorized');
+  }catch(err){return mvtWebhookResponse(false,'invalid');}
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(20000))return mvtWebhookResponse(false,'busy');
+  try{
+    const config=privateJson('gmail-import/config.json');
+    if(!config||config.enabled!==true)return mvtWebhookResponse(true,'disabled');
+    if(Gmail.Users.getProfile('me').emailAddress.toLowerCase()!==config.email.toLowerCase())return mvtWebhookResponse(false,'account');
+    // Same lock and receipt ledger as pollMvt: retry/replay is idempotent.
+    notifyMvt(config);
+    return mvtWebhookResponse(true,'checked');
+  }catch(err){
+    console.warn('Notification immédiate MVT : échec (secours périodique maintenu).');
+    return mvtWebhookResponse(false,'failed');
+  }finally{lock.releaseLock();}
+}
+// Run once in the editor. Never log the secret; copy it only from Script properties.
+function initMvtWebhookSecret(){
+  const props=PropertiesService.getScriptProperties();
+  if(!props.getProperty('MVT_WEBHOOK_SECRET')){
+    props.setProperty('MVT_WEBHOOK_SECRET',Utilities.getUuid().replace(/-/g,'')+Utilities.getUuid().replace(/-/g,''));
+  }
+}
