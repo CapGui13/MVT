@@ -71,9 +71,19 @@ function noticeMessage(record,marker){
 }
 function sendNotice(email,message){
   // Utiliser Gmail API pour que le message figure dans les éléments envoyés.
-  const encodedSubject=Utilities.base64Encode(Utilities.newBlob(message.subject).getBytes());
+  const match=message.subject.match(/ \[(MVTREF[A-Za-z0-9]+)\]$/);
+  if(!match)throw new Error('Référence de notification absente');
+  const subjectText=message.subject.slice(0,match.index);
+  // RFC 2047 : mots encodés courts, sans couper les caractères Unicode.
+  const chunks=[];let chunk='';
+  for(const ch of subjectText){
+    if(Utilities.newBlob(chunk+ch).getBytes().length>36){chunks.push(chunk);chunk='';}
+    chunk+=ch;
+  }
+  if(chunk)chunks.push(chunk);
+  const encodedSubject=chunks.map(s=>'=?UTF-8?B?'+Utilities.base64Encode(Utilities.newBlob(s).getBytes())+'?=').join('\r\n ')+'\r\n ['+match[1]+']';
   const body=Utilities.base64Encode(Utilities.newBlob(message.body).getBytes());
-  const mime=['To: '+email,'Subject: =?UTF-8?B?'+encodedSubject+'?=','MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',body].join('\r\n');
+  const mime=['To: '+email,'Subject: '+encodedSubject,'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',body.match(/.{1,76}/g).join('\r\n')].join('\r\n');
   const raw=Utilities.base64EncodeWebSafe(Utilities.newBlob(mime).getBytes()).replace(/=+$/,'');
   const response=UrlFetchApp.fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
     method:'post',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},contentType:'application/json',
