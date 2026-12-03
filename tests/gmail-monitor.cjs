@@ -81,3 +81,24 @@ assert.equal(times.textContent,'Prochaine vérif : 04:58','Recalibrate on actual
 timerContext.setGmailCountdown(false,null);
 assert.equal(times.textContent,'');
 console.log('Countdown tests passed: actual start, local tick, zero hold, real reset and disabled state.');
+
+const statusNow=Date.parse('2026-12-03T11:10:00Z');
+const statusConfig={enabled:true,activatedAt:'2026-12-03T10:00:00Z'};
+const healthy={status:'ok',checkedAt:statusNow};
+const queued={key:'x:0',status:'queued',received:statusNow-30000};
+const failed={...queued,status:'failed'};
+const published={...queued,status:'published'};
+const error={failedAt:statusNow-1000,keys:['x:0']};
+const statusFor=(rows,err=null,mon=healthy,cfg=statusConfig)=>Array.from(ctx.gmailImportStatus(cfg,mon,rows,err,statusNow));
+assert.deepEqual(statusFor([]),['En attente','#4ade80']);
+assert.deepEqual(statusFor([queued]),['En traitement','#fbbf24']);
+assert.deepEqual(statusFor([failed]),['Erreur d’import','#f87171']);
+assert.deepEqual(statusFor([queued],error),['Erreur GitHub','#f87171']);
+assert.deepEqual(statusFor([published],error),['En attente','#4ade80']);
+assert.deepEqual(statusFor([{...failed,received:Date.parse('2026-12-03T09:00:00Z')}],error),['En attente','#4ade80']);
+assert.deepEqual(statusFor([queued],{...error,keys:['other:0']}),['En traitement','#fbbf24']);
+assert.deepEqual(statusFor([{...queued,received:statusNow-26*60000}]),['Traitement en retard','#f87171']);
+assert.deepEqual(statusFor([] ,null,{...healthy,notificationError:true}),['Erreur de confirmation','#f87171']);
+assert.deepEqual(statusFor([],null,{...healthy,status:'error'}),['Erreur Gmail','#f87171']);
+assert.deepEqual(statusFor([failed],error,healthy,{...statusConfig,enabled:false}),['Désactivé','var(--text2)']);
+console.log('Import error status tests passed.');
