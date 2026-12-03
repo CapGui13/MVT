@@ -102,3 +102,44 @@ assert.deepEqual(statusFor([] ,null,{...healthy,notificationError:true}),['Erreu
 assert.deepEqual(statusFor([],null,{...healthy,status:'error'}),['Erreur Gmail','#f87171']);
 assert.deepEqual(statusFor([failed],error,healthy,{...statusConfig,enabled:false}),['Désactivé','var(--text2)']);
 console.log('Import error status tests passed.');
+
+const homeStart=html.indexOf('id="tournoi-token-section"');
+const homeStatus=html.indexOf('id="gmail-import-status"',homeStart);
+const homeTimes=html.indexOf('id="gmail-import-times"',homeStart);
+const importButton=html.indexOf('onclick="openGen2Fresh();"',homeStart);
+assert.ok(homeStart<homeStatus&&homeStatus<homeTimes&&homeTimes<importButton);
+const settingsStart=html.indexOf('id="gmail-import-panel"');
+const settingsEnd=html.indexOf('id="delete-list"',settingsStart);
+assert.ok(html.slice(settingsStart,settingsEnd).includes('id="gmail-import-comps"'));
+assert.ok(!html.slice(settingsStart,settingsEnd).includes('id="gmail-import-status"'));
+let screen='s-public',authorized=false,refreshes=0,renders=0,observerCallback,visibilityCallback;
+let nextTimer=0;
+const timers=new Map();
+const observed=[];
+const countdownNode={textContent:'initial'};
+const doc={
+ hidden:false,
+ getElementById:id=>id==='gmail-import-times'?countdownNode:{id,classList:{contains:c=>c==='active'&&screen===id}},
+ addEventListener:(event,fn)=>{if(event==='visibilitychange')visibilityCallback=fn;}
+};
+const lifecycle=vm.createContext({
+ document:doc,hasValidGhToken:()=>authorized,
+ gmailMonitorTimer:null,gmailCountdownTimer:null,gmailMonitorEpoch:0,gmailNextCheck:null,gmailCountdownEnabled:false,
+ setInterval:(fn,delay)=>{timers.set(++nextTimer,{fn,delay});return nextTimer;},clearInterval:id=>timers.delete(id),
+ refreshGmailImport:()=>{refreshes++;},renderGmailCountdown:()=>{renders++;},
+ MutationObserver:class{constructor(fn){observerCallback=fn;}observe(node,opts){observed.push(node.id);}}
+});
+vm.runInContext(html.slice(html.indexOf('function gmailMonitorOnScreen('),html.indexOf('function gmailMonitorRows(')),lifecycle);
+vm.runInContext(html.slice(html.indexOf('function stopGmailMonitor('),html.indexOf('async function refreshGmailImport(')),lifecycle);
+assert.deepEqual(observed,['s-tournoi','s-delete']);
+assert.equal(timers.size,0,'public has no polling');
+authorized=true;screen='s-tournoi';observerCallback();
+assert.equal(refreshes,1);assert.deepEqual([...timers.values()].map(t=>t.delay).sort((a,b)=>a-b),[1000,20000]);
+screen='s-delete';observerCallback();assert.equal(timers.size,2,'shared timers for home and settings');
+screen='s-tournoi';observerCallback();assert.equal(timers.size,2);
+doc.hidden=true;[...timers.values()].find(t=>t.delay===20000).fn();assert.equal(refreshes,1);
+doc.hidden=false;visibilityCallback();assert.equal(refreshes,2);
+screen='s-jeu';observerCallback();assert.equal(timers.size,0,'no polling while arbitrating');assert.equal(countdownNode.textContent,'');
+screen='s-tournoi';observerCallback();assert.equal(refreshes,3);assert.equal(timers.size,2);
+authorized=false;observerCallback();assert.equal(timers.size,0);
+console.log('Home header and monitor lifecycle tests passed.');
