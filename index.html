@@ -324,7 +324,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:.3rem">
       <p class="section-title" style="margin-bottom:0;min-width:0">Choisir un tournoi</p>
       <div id="gmail-import-home" style="display:flex;align-items:baseline;justify-content:center;gap:6px;min-width:0;flex:1;">
-        <div id="gmail-import-status" style="font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;text-align:center;" role="status"></div>
+        <button type="button" id="gmail-import-status" style="font:600 13px inherit;font-family:inherit;font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;text-align:center;background:none;border:0;padding:0;opacity:1;color:inherit;" aria-live="polite" onclick="openGmailDiagnostic()" disabled></button>
         <div id="gmail-import-times" style="font-size:12px;color:var(--text2);line-height:1.6;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;"></div>
       </div>
       <button onclick="openGen2Fresh();" style="font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Importer</button>
@@ -684,6 +684,17 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 <div class="par-toast" id="par-toast"></div>
 
 </div>
+<dialog id="gmail-diagnostic" style="box-sizing:border-box;width:min(92vw,460px);max-height:85vh;overflow:auto;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:18px;">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+    <strong style="font-size:15px;">Diagnostic Gmail</strong>
+    <button type="button" onclick="closeGmailDiagnostic()" aria-label="Fermer" style="background:none;border:0;color:var(--text2);font-size:22px;cursor:pointer;">×</button>
+  </div>
+  <div id="gmail-diagnostic-content" style="font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;"></div>
+  <button type="button" id="gmail-diagnostic-retry" class="btn-go" style="margin-top:14px;display:none;" onclick="retryGmailImports()">Relancer les imports en échec</button>
+  <p id="gmail-diagnostic-feedback" role="status" style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5;"></p>
+</dialog>
+<style>#gmail-diagnostic::backdrop{background:rgba(0,0,0,.7)}</style>
+
 <script>
 let mode='mitchell', sens='NS', relaisLigne='EO', cfg={}, tourActuel=0, sim=[];
 let donnesData={}; // {numDonne: {ns, eo, note}}
@@ -3512,6 +3523,86 @@ function gmailImportStatus(config,monitor,rows,workflowError,now=Date.now()){
   if(monitor.status==='interrupted')return ['En attente',yellow];
   return ['En attente',green];
 }
+function gmailDiagnosticData(config,monitor,rows,workflowError,now=Date.now()){
+  const [label,color]=gmailImportStatus(config,monitor,rows,workflowError,now);
+  const current=rows.filter(r=>r.received>=Date.parse(config.activatedAt||''));
+  const failed=current.filter(r=>r.status==='failed');
+  const pending=current.filter(r=>r.status==='queued');
+  const workflowPending=pending.filter(r=>workflowError?.failedAt&&r.received<=workflowError.failedAt&&(!Array.isArray(workflowError.keys)||workflowError.keys.includes(r.key)));
+  const late=pending.filter(r=>now-r.received>25*60000);
+  const retryable=config.enabled===true&&(failed.length>0||workflowPending.length>0||late.length>0);
+  const lines=[label];
+  if(label==='Erreur Gmail')lines.push(monitor?.error||'La dernière vérification Gmail a échoué. Consulter le journal Apps Script.');
+  if(label==='Vérification en retard')lines.push('Aucune vérification enregistrée depuis plus de 12 minutes. Vérifier le déclencheur Apps Script.');
+  if(monitor?.notificationError)lines.push('L’envoi d’une confirmation a échoué. Une nouvelle tentative est prévue lors de la prochaine vérification.');
+  if(failed.length){
+    lines.push('Fichiers en échec :');
+    for(const r of failed.slice(0,10))lines.push(r.name+' — '+(r.errorDetail||r.error||'Cause non enregistrée'));
+    if(failed.length>10)lines.push('… et '+(failed.length-10)+' autre(s).');
+  }
+  if(workflowPending.length){
+    const stages={publication:'Publication sur GitHub',conversion:'Conversion des fichiers',preparation:'Préparation du moteur',workflow:'Exécution du workflow'};
+    lines.push('Échec GitHub : '+(stages[workflowError.stage]||'étape non enregistrée')+'.');
+    if(workflowError.runId)lines.push('Exécution GitHub n° '+workflowError.runId+'.');
+    for(const r of workflowPending.slice(0,10))lines.push(r.name);
+  }
+  if(late.length)lines.push(late.length+' fichier(s) en attente depuis plus de 25 minutes.');
+  if(retryable)lines.push('La relance traite les fichiers encore en attente ou en échec. Les fichiers déjà publiés ne sont pas réimportés.');
+  return {label,color,retryable,message:lines.join('\n\n')};
+}
+let gmailDiagnosticSnapshot=null,gmailRetryBusy=false,gmailRetryAt=0;
+function closeGmailDiagnostic(){
+  const dialog=document.getElementById('gmail-diagnostic');
+  if(dialog?.open)dialog.close();
+  document.getElementById('gmail-diagnostic-content').textContent='';
+  document.getElementById('gmail-diagnostic-feedback').textContent='';
+}
+function renderGmailDiagnostic(updateContent=true){
+  const dialog=document.getElementById('gmail-diagnostic');
+  if(!dialog?.open||!hasValidGhToken())return;
+  const snapshot=gmailDiagnosticSnapshot;
+  if(updateContent)document.getElementById('gmail-diagnostic-content').textContent=snapshot?.message||'État indisponible.';
+  const retry=document.getElementById('gmail-diagnostic-retry');
+  retry.style.display=snapshot?.retryable?'':'none';
+  retry.disabled=gmailRetryBusy||Date.now()-gmailRetryAt<60000;
+}
+function setGmailDiagnostic(snapshot){
+  gmailDiagnosticSnapshot=snapshot;
+  const status=document.getElementById('gmail-import-status');
+  status.textContent=snapshot?.label||'';
+  status.style.color=snapshot?.color||'var(--text2)';
+  status.disabled=snapshot?.color!=='#f87171';
+  status.style.cursor=status.disabled?'default':'pointer';
+  status.style.textDecoration=status.disabled?'none':'underline dotted';
+  status.title=status.disabled?'':'Afficher le diagnostic';
+  renderGmailDiagnostic();
+}
+function openGmailDiagnostic(){
+  if(!hasValidGhToken()||!gmailDiagnosticSnapshot||gmailDiagnosticSnapshot.color!=='#f87171')return;
+  const dialog=document.getElementById('gmail-diagnostic');
+  if(!dialog.open){document.getElementById('gmail-diagnostic-feedback').textContent='';dialog.showModal();}
+  renderGmailDiagnostic();
+}
+async function retryGmailImports(){
+  if(!hasValidGhToken()||!gmailDiagnosticSnapshot?.retryable||gmailRetryBusy||Date.now()-gmailRetryAt<60000)return;
+  const token=getToken(),epoch=gmailMonitorEpoch;
+  const valid=()=>hasValidGhToken()&&getToken()===token&&epoch===gmailMonitorEpoch;
+  gmailRetryBusy=true;
+  const feedback=document.getElementById('gmail-diagnostic-feedback');
+  feedback.textContent='Envoi de la demande…';renderGmailDiagnostic();
+  try{
+    const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
+    if(!valid())return;
+    if(config.enabled!==true)throw new Error('Import désactivé');
+    const result=await ghUpload('gmail-import/retry.json',JSON.stringify({requestedAt:new Date().toISOString(),nonce:crypto.randomUUID()}));
+    if(!valid())return;
+    if(!result.ok)throw new Error(result.msg);
+    gmailRetryAt=Date.now();
+    feedback.textContent='Relance demandée. Le statut restera rouge tant que le problème persiste.';
+    void refreshGmailImport();
+  }catch(e){if(valid())feedback.textContent='Relance impossible : '+e.message;}
+  finally{gmailRetryBusy=false;renderGmailDiagnostic();}
+}
 function gmailMonitorTime(ms,now=Date.now()){
   if(!Number.isFinite(ms))return '—';
   const seconds=Math.max(0,Math.ceil((ms-now)/1000));
@@ -3536,10 +3627,11 @@ function stopGmailMonitor(){
   clearInterval(gmailMonitorTimer);gmailMonitorTimer=null;gmailMonitorEpoch++;
   clearInterval(gmailCountdownTimer);gmailCountdownTimer=null;gmailNextCheck=null;gmailCountdownEnabled=false;
   document.getElementById('gmail-import-times').textContent='';
+  closeGmailDiagnostic();setGmailDiagnostic(null);
 }
 function startGmailMonitor(){
   if(gmailMonitorTimer!==null||!gmailMonitorOnScreen())return;
-  gmailCountdownTimer=setInterval(renderGmailCountdown,1000);
+  gmailCountdownTimer=setInterval(()=>{renderGmailCountdown();renderGmailDiagnostic(false);},1000);
   gmailMonitorTimer=setInterval(()=>{
     if(!gmailMonitorOnScreen()){stopGmailMonitor();return;}
     if(!document.hidden)void refreshGmailImport();
@@ -3580,7 +3672,7 @@ async function refreshGmailImport(){
   try{
     const config=await gmailOptional(GMAIL_IMPORT_CONFIG);
     if(!valid())return;
-    if(!config){input.disabled=true;comps.disabled=true;status.textContent='Automatisation non installée.';setGmailCountdown(false,null);return;}
+    if(!config){input.disabled=true;comps.disabled=true;setGmailDiagnostic({label:'Automatisation non installée.',color:'var(--text2)',retryable:false});setGmailCountdown(false,null);return;}
     input.checked=config.enabled===true;input.disabled=false;
     comps.checked=config.compsOnly===true;comps.disabled=!input.checked;
     const [monitor,state,workflowError]=await Promise.all([
@@ -3590,10 +3682,9 @@ async function refreshGmailImport(){
     ]);
     if(!valid()||gmailSettingsBusy)return;
     const rows=gmailMonitorRows(state,monitor,null);
-    const [label,color]=gmailImportStatus(config,monitor,rows,workflowError);
-    status.textContent=label;status.style.color=color;
+    setGmailDiagnostic(gmailDiagnosticData(config,monitor,rows,workflowError));
     setGmailCountdown(input.checked,monitor);
-  }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';setGmailCountdown(false,null);}}
+  }catch(e){if(valid()){setGmailDiagnostic({label:'État indisponible',color:'#fbbf24',message:e.message,retryable:false});setGmailCountdown(false,null);}}
   finally{
     gmailMonitorBusy=false;
     if(epoch!==gmailMonitorEpoch&&gmailMonitorActive()&&!gmailSettingsBusy)void refreshGmailImport();
@@ -3603,7 +3694,7 @@ async function saveGmailSettings(change){
   if(gmailSettingsBusy||!hasValidGhToken())return;
   gmailSettingsBusy=true;gmailMonitorEpoch++;
   const input=document.getElementById('gmail-import-enabled'),comps=document.getElementById('gmail-import-comps'),status=document.getElementById('gmail-import-status');
-  input.disabled=true;comps.disabled=true;status.textContent='Enregistrement…';
+  input.disabled=true;comps.disabled=true;setGmailDiagnostic({label:'Enregistrement…',color:'var(--text2)',retryable:false});
   try{
     const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
     const next={...config,...change};
