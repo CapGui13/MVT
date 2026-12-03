@@ -190,7 +190,7 @@ def process(root):
                     base,count,date=publish(root,e)
                 except Exception as err:
                     # Pas de contenu de donne, nom ni pièce jointe dans les logs.
-                    records[e["key"]]={"status":"failed","error":type(err).__name__,"errorDetail":failure_detail(err),"attemptedAt":int(dt.datetime.now(dt.timezone.utc).timestamp()*1000),"name":e["name"],"received":e["received"]}
+                    records[e["key"]]={"status":"failed","error":type(err).__name__,"errorDetail":failure_detail(err),"name":e["name"],"received":e["received"]}
                     failures+=1
                     continue
                 records[e["key"]]={"status":"published","base":base,"name":e["name"],"received":e["received"],"publishedAt":int(dt.datetime.now(dt.timezone.utc).timestamp()*1000),"notification":{"kind":"published","name":e["name"],"count":count,"date":date}}
