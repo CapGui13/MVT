@@ -3764,7 +3764,7 @@ async function loadDeleteList(){
       html+=`<div id="dg${i}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}')">
         <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
           <div class="option-main">${escapeHtml(label)}</div>
-          <div class="option-detail">${escapeHtml(gfiles.map(f=>f.name).join(' · '))}</div>
+          <div class="option-detail">${[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')}</div>
         </div>
         <div style="display:flex;align-items:center;flex-shrink:0;">
           <button onclick="event.stopPropagation();renameGroup('g${i}')" title="Renommer la séance" aria-label="Renommer la séance" style="padding:8px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg3);color:var(--text2);font-size:16px;cursor:pointer;margin-left:8px;">✎</button>
