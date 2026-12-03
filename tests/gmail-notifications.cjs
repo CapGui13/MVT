@@ -20,7 +20,10 @@ ctx.github=(p,m,b)=>{
 };
 ctx.sendNotice=(email,msg)=>{
   assert.equal(email,config.email);
-  const marker=msg.subject.match(/MVTREF\w+/)[0];
+  assert.ok(!msg.subject.includes('MVTREF')&&!msg.subject.startsWith('MVT - '));
+  assert.ok(!msg.body.includes('https://capgui13.github.io/MVT/'));
+  const marker=msg.body.match(/MVTREF\w+/)[0];
+  assert.equal(msg.subject, marker.endsWith('OK')?'Import réussi - A.dup':'Import en échec - B.pbn');
   const id='id'+(++sends);
   sent.set(marker,id);return id;
 };
