@@ -19,6 +19,15 @@ function privateJson(path){
   const value=github(path);
   return value?JSON.parse(Utilities.newBlob(Utilities.base64Decode(value.content.replace(/\s/g,''))).getDataAsString('UTF-8')):null;
 }
+// Utiliser le JSON REST directement pour les champs binaires (format Base64URL).
+function gmailJson(path){
+  const response=UrlFetchApp.fetch('https://gmail.googleapis.com/gmail/v1/users/me/'+path,{
+    method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken(),Accept:'application/json'},muteHttpExceptions:true
+  });
+  const status=response.getResponseCode();
+  if(status!==200)throw new Error('Gmail HTTP '+status+' (lecture)');
+  return JSON.parse(response.getContentText());
+}
 function listParts(part, out){
   if(!part)return;
   if(part.filename && /\.(dup|pbn)$/i.test(part.filename))out.push(part);
@@ -46,7 +55,7 @@ function pollMvt(){
       for(const item of page.messages||[]){
         const path='gmail-import/inbox/'+item.id+'.json';
         if(github(path))continue; // idempotence même après un redémarrage
-        const msg=Gmail.Users.Messages.get('me',item.id,{format:'full'});
+        const msg=gmailJson('messages/'+encodeURIComponent(item.id)+'?format=full');
         const received=Number(msg.internalDate);
         if(!Number.isFinite(received)||received<start||received>now)continue;
         messages.push({item,msg,received,path});
@@ -55,17 +64,18 @@ function pollMvt(){
     }while(next);
     // Les fenêtres de doublons doivent être ancrées sur le premier mail reçu.
     messages.sort((a,b)=>a.received-b.received||a.item.id.localeCompare(b.item.id));
+    let queued=0;
     for(const {item,msg,received,path} of messages){
         const parts=[];listParts(msg.payload,parts);
         const files=[];
         for(const p of parts){
           const body=p.body||{};
           if(Number(body.size)>512000)throw new Error('Pièce jointe trop volumineuse');
-          let data=body.data;
-          if(!data&&body.attachmentId)data=Gmail.Users.Messages.Attachments.get('me',item.id,body.attachmentId).data;
-          if(!data)throw new Error('Pièce jointe vide');
+          const attachment=body.attachmentId?gmailJson('messages/'+encodeURIComponent(item.id)+'/attachments/'+encodeURIComponent(body.attachmentId)):body;
+          const data=attachment.data;
+          if(typeof data!=='string'||!data.length)throw new Error('Données Gmail absentes ou type inattendu : '+typeof data);
           // Gmail peut renvoyer du Base64 URL sans remplissage ou du Base64 standard.
-          const encoded=String(data).replace(/\s/g,'').replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'');
+          const encoded=data.replace(/\s/g,'').replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'');
           if(!/^[A-Za-z0-9+/]+$/.test(encoded)||encoded.length%4===1)throw new Error('Encodage de pièce jointe invalide');
           const bytes=Utilities.base64Decode(encoded+'='.repeat((4-encoded.length%4)%4));
           if(body.size!=null && bytes.length!==Number(body.size))throw new Error('Taille de pièce jointe incohérente');
@@ -79,8 +89,10 @@ function pollMvt(){
         const payload=JSON.stringify({id:item.id,received,files});
         if(payload.length>950000)throw new Error('Message trop volumineux pour la file privée');
         github(path,'put',{message:'MVT : message entrant '+item.id,branch:'main',content:Utilities.base64Encode(Utilities.newBlob(payload).getBytes())});
+        queued++;
     }
     props.setProperty('MVT_CURSOR',String(now));
+    console.log('Messages à importer : '+messages.length+' ; transmis à GitHub : '+queued);
   }finally{lock.releaseLock();}
 }
 function installMvtTrigger(){
