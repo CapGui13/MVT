@@ -45,8 +45,8 @@ def valid_deal(raw):
     return "N:" + " ".join(rotated)
 
 def board(number, deal, dealer=None, vul=None):
-    if not 1 <= number <= 36:
-        raise ValueError("Numéro hors capacité MVT (1 à 36)")
+    if not 1 <= number <= 40:
+        raise ValueError("Numéro hors capacité MVT (1 à 40)")
     dealer = dealer.upper() if dealer else SEATS[(number-1)%4]
     if dealer not in list(SEATS):
         raise ValueError("Donneur invalide")

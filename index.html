@@ -2389,6 +2389,11 @@ addNavListener('btn-next', 1);
 
 // ── PAR des donnes (s-gen2) ──
 let donnes = {};
+const MAX_SESSION_BOARDS = 40;
+let sessionBoardCount = 36;
+function sessionBoardLimit(data) {
+  return Math.max(36,...Object.keys(data).filter(k=>/^\d+$/.test(k)).map(Number).filter(n=>n>=1&&n<=MAX_SESSION_BOARDS));
+}
 let gameDate = '';
 let sessionBase = '';
 let sessionSourceDate = '';
@@ -2401,6 +2406,7 @@ let pbnImportError = '';
 let publishRunning = false;
 
 function resetLocalPbn(){
+  sessionBoardCount = 36;
   pbnFile = null;
   pbnBytes = null;
   pbnSelectedName = '';
@@ -2586,7 +2592,7 @@ function syncNoteRow(n){
 function buildTable() {
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
-  for (let i = 1; i <= 36; i++) {
+  for (let i = 1; i <= Math.max(sessionBoardCount,sessionBoardLimit(donnes)); i++) {
     const d = getDonne(i);
     const tr = document.createElement('tr');
     tr.id = 'tr-' + i;
@@ -2672,18 +2678,19 @@ function importPBN(input) {
         return false;
       }
 
+      if(Object.keys(imported.data).some(k=>Number(k)<1||Number(k)>MAX_SESSION_BOARDS)) throw new Error('Numéro de donne hors capacité (1 à 40)');
+      sessionBoardCount = Math.max(sessionBoardCount,sessionBoardLimit(imported.data));
       let filled = 0;
       for (const [num, d] of Object.entries(imported.data)) {
         const n = parseInt(num);
         if (!donnes[n]) donnes[n] = {ns:'', eo:'', noteNs:'', noteEo:''};
         let changed = false;
-        if (n > 36) continue;
         if (d.ns && !donnes[n].ns) { donnes[n].ns = d.ns; changed = true; }
         if (d.eo && !donnes[n].eo) { donnes[n].eo = d.eo; changed = true; }
         if (d.noteNs && !donnes[n].noteNs) { donnes[n].noteNs = d.noteNs; changed = true; }
         if (d.noteEo && !donnes[n].noteEo) { donnes[n].noteEo = d.noteEo; changed = true; }
         if (changed) filled++;
-        if (!donnes[n].ns && !donnes[n].eo && !donnes[n].noteNs && !donnes[n].noteEo) delete donnes[n];
+        if (n <= 36 && !donnes[n].ns && !donnes[n].eo && !donnes[n].noteNs && !donnes[n].noteEo) delete donnes[n];
       }
 
       const identity=sessionIdentity(file.name);
@@ -3646,11 +3653,12 @@ async function openGen2FromFile(id){
     resetLocalPbn();
     // Le PBN correspondant partage le même nom de base que le JSON (donnesYYYY-MM-DD.pbn)
     window._donnesFichier=g.fname;
+    sessionBoardCount = sessionBoardLimit(data);
     Object.keys(data).forEach(k=>{
       const n=parseInt(k);
-      if(!isNaN(n)&&n>=1&&n<=36){
+      if(/^\d+$/.test(k)&&n>=1&&n<=MAX_SESSION_BOARDS){
         const entry=data[k];
-        if(entry&&(entry.ns||entry.eo||entry.note||entry.noteNs||entry.noteEo)){
+        if(entry&&(n>36||entry.ns||entry.eo||entry.note||entry.noteNs||entry.noteEo)){
           donnes[n]={ns:entry.ns||'',eo:entry.eo||'',noteNs:entry.noteNs||entry.note||'',noteEo:entry.noteEo||''};
         }
       }

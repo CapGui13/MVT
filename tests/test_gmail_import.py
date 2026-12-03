@@ -11,6 +11,21 @@ class Test(unittest.TestCase):
         self.assertEqual(read_pbn(PBN),read_dup(dup()))
         with self.assertRaises(ValueError):read_dup(dup()[:-1])
         with self.assertRaises(ValueError):valid_deal(DEAL.replace("AKQJT98765432...","AKQJT9876543A..."))
+    def test_40_boards(self):
+        boards=read_dup(dup()*40)
+        self.assertEqual([b.number for b in boards],list(range(1,41)))
+        pbn=enrich(boards)
+        self.assertEqual(read_pbn(pbn.encode()),boards)
+        with self.assertRaises(ValueError):read_dup(dup()*41)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":"TEST40.dup","data":base64.b64encode(dup()*40).decode()}]}))
+            process(root)
+            data=json.loads((root/"donnes-nom-TEST40.json").read_text())
+            self.assertEqual(set(data),{str(n) for n in range(1,41)})
+            self.assertEqual(read_pbn((root/"donnes-nom-TEST40.pbn").read_bytes()),boards)
     def test_window(self):
         entries=[dict(name=n,key=str(i),received=t) for i,(n,t) in enumerate([
             ("FCSMP2S1.DUP",0),("fcsmp2s1.pbn",9*60000),("FCSMP2S1.dup",11*60000),("FCSMP2S2.dup",9*60000)])]
