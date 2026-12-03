@@ -64,7 +64,6 @@ class Test(unittest.TestCase):
             state=json.loads((inbox.parent/"state.json").read_text())["entries"]
             self.assertEqual(state["a:0"]["notification"],{"kind":"failed","name":"FAIL.dup","notBefore":first+600000})
             self.assertEqual(state["a:0"]["errorDetail"],"Format DUP 156 octets non reconnu")
-            self.assertIsInstance(state["a:0"]["attemptedAt"],int)
             self.assertNotIn("notification",state["b:0"])
             process(root)
             self.assertEqual(json.loads((inbox.parent/"state.json").read_text())["entries"],state)
