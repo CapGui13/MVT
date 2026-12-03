@@ -3491,7 +3491,7 @@ function gmailMonitorRows(state,monitor,receipts){
   return [...merged.values()].sort((a,b)=>(b.received||0)-(a.received||0));
 }
 function gmailMonitorTime(ms){
-  return ms?new Date(ms).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+  return ms?new Date(ms).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
 }
 async function gmailOptional(path,ref='main'){
   try{return await ghReadJsonFile(path,ref);}
@@ -3532,21 +3532,14 @@ async function refreshGmailImport(){
     const pending=rows.filter(r=>r.status==='queued'&&r.received>=Date.parse(config.activatedAt||''));
     const age=monitor?.checkedAt?Date.now()-monitor.checkedAt:Infinity;
     if(!input.checked){status.textContent='Désactivé';status.style.color='var(--text2)';}
-    else if(!monitor){status.textContent='Suivi en attente de la première vérification';status.style.color='#fbbf24';}
-    else if(monitor.status==='error'||age>12*60000){status.textContent=monitor.status==='error'?'Erreur de vérification Gmail':'Vérification Gmail en retard';status.style.color='#f87171';}
-    else if(pending.length){status.textContent=pending.length+' fichier(s) transmis — traitement GitHub en attente ou en cours';status.style.color='#fbbf24';}
-    else if(monitor.status==='interrupted'){status.textContent='Réglage modifié — reprise à la prochaine vérification';status.style.color='#fbbf24';}
-    else{status.textContent='En attente de nouveaux mails';status.style.color='#4ade80';}
-    times.textContent='';
-    if(monitor){
-      const t=document.createElement('div');t.textContent='Dernière vérification : '+gmailMonitorTime(monitor.checkedAt);times.appendChild(t);
-      if(input.checked){
-        const n=document.createElement('div');
-        const next=(monitor.startedAt||monitor.checkedAt)+5*60000;
-        n.textContent='Prochaine vérification estimée : '+(next<=Date.now()?'imminente / en retard':gmailMonitorTime(next));times.appendChild(n);
-      }
-      if(monitor.notificationError){const n=document.createElement('div');n.textContent='Alerte : erreur lors de l’envoi des confirmations.';n.style.color='#f87171';times.appendChild(n);}
-    }
+    else if(!monitor){status.textContent='Initialisation';status.style.color='#fbbf24';}
+    else if(monitor.status==='error'||age>12*60000){status.textContent=monitor.status==='error'?'Erreur Gmail':'Vérification en retard';status.style.color='#f87171';}
+    else if(pending.length){status.textContent='Import en cours';status.style.color='#fbbf24';}
+    else if(monitor.status==='interrupted'){status.textContent='En attente';status.style.color='#fbbf24';}
+    else if(monitor.notificationError){status.textContent='Erreur de confirmation';status.style.color='#f87171';}
+    else{status.textContent='En attente';status.style.color='#4ade80';}
+    const next=monitor&&(monitor.startedAt||monitor.checkedAt)?(monitor.startedAt||monitor.checkedAt)+5*60000:null;
+    times.textContent=input.checked?'Prochaine vérif : '+gmailMonitorTime(next):'';
   }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';times.textContent='';}}
   finally{gmailMonitorBusy=false;}
 }
