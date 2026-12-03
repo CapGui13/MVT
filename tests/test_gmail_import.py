@@ -1,6 +1,6 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
-from convert_deals import read_dup,read_pbn,valid_deal,enrich
+from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich
 from process_inbox import group_entries,process,has_session_date
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
 PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
@@ -11,6 +11,29 @@ class Test(unittest.TestCase):
         self.assertEqual(read_pbn(PBN),read_dup(dup()))
         with self.assertRaises(ValueError):read_dup(dup()[:-1])
         with self.assertRaises(ValueError):valid_deal(DEAL.replace("AKQJT98765432...","AKQJT9876543A..."))
+    def test_dlm(self):
+        # Published Children In Need sample, appendix B of DLM File Format.
+        raw=b"[Document]\nFrom board=1\nTo board=1\nCrypto key=0\nDuplicates 01=0\nBoard 01=kigmklemgefppblonmfdgiimeb015\nBoard 02=unused\n"
+        boards=read_dlm(raw)
+        self.assertEqual(len(boards),1)
+        self.assertEqual(boards[0].deal,"N:J7.AQ8.A52.T8643 T2.J976.K743.K52 AKQ9654.T.Q9.QJ9 83.K5432.JT86.A7")
+        self.assertEqual(boards[0].number,1)
+        self.assertEqual(read_pbn(enrich(boards).encode()),boards)
+        for bad in (raw.replace(b"015",b"016"),raw.replace(b"To board=1",b"To board=41"),raw.replace(b"Crypto key=0",b"Crypto key=1"),raw.replace(b"To board=1",b"To board=2")):
+            with self.assertRaises(ValueError):read_dlm(bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            files=[{"name":"DLMTEST.DLM","data":base64.b64encode(raw).decode()},{"name":"DLMTEST.pbn","data":base64.b64encode(enrich(boards).encode()).decode()}]
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":files}))
+            process(root)
+            state=json.loads((inbox.parent/"state.json").read_text())["entries"]
+            self.assertEqual(state["a:0"]["status"],"published")
+            self.assertEqual(state["a:1"]["status"],"duplicate")
+            self.assertEqual(read_pbn((root/"donnes-nom-DLMTEST.pbn").read_bytes()),boards)
+            self.assertEqual(len(list(root.glob("*.json"))),1)
+            self.assertTrue(has_session_date("RDF20261203.DLM"))
     def test_40_boards(self):
         boards=read_dup(dup()*40)
         self.assertEqual([b.number for b in boards],list(range(1,41)))
