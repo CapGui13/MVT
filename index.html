@@ -3762,11 +3762,11 @@ async function loadDeleteList(){
         ? `<button onclick="event.stopPropagation();downloadPbn('g${i}')" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
       html+=`<div id="dg${i}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}')">
-        <div>
+        <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
           <div class="option-main">${escapeHtml(label)}</div>
           <div class="option-detail">${escapeHtml(gfiles.map(f=>f.name).join(' · '))}</div>
         </div>
-        <div style="display:flex;align-items:center;">
+        <div style="display:flex;align-items:center;flex-shrink:0;">
           <button onclick="event.stopPropagation();renameGroup('g${i}')" title="Renommer la séance" aria-label="Renommer la séance" style="padding:8px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg3);color:var(--text2);font-size:16px;cursor:pointer;margin-left:8px;">✎</button>
           ${downloadBtn}
           <button onclick="event.stopPropagation();delGroup('g${i}')" style="padding:8px 12px;border-radius:10px;border:1.5px solid #7f1d1d;background:#2d0a0a;color:#f87171;font-size:16px;cursor:pointer;margin-left:8px;">🗑</button>
