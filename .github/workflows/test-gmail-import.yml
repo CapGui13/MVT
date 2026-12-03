@@ -23,3 +23,4 @@ jobs:
       - run: node tests/gmail-notifications.cjs
       - run: node tests/gmail-monitor.cjs
       - run: node tests/tournament-cache.cjs
+      - run: node tests/session-rename.cjs
