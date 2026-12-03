@@ -26,6 +26,20 @@ class Test(unittest.TestCase):
             data=json.loads((root/"donnes-nom-TEST40.json").read_text())
             self.assertEqual(set(data),{str(n) for n in range(1,41)})
             self.assertEqual(read_pbn((root/"donnes-nom-TEST40.pbn").read_bytes()),boards)
+    def test_failure_notification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            first=1767225600000
+            for key,received in [("a",first),("b",first+1000)]:
+                (inbox/(key+".json")).write_text(json.dumps({"received":received,"files":[{"name":"FAIL.dup","data":base64.b64encode(b"invalid").decode()}]}))
+            process(root)
+            state=json.loads((inbox.parent/"state.json").read_text())["entries"]
+            self.assertEqual(state["a:0"]["notification"],{"kind":"failed","name":"FAIL.dup","notBefore":first+600000})
+            self.assertNotIn("notification",state["b:0"])
+            process(root)
+            self.assertEqual(json.loads((inbox.parent/"state.json").read_text())["entries"],state)
     def test_window(self):
         entries=[dict(name=n,key=str(i),received=t) for i,(n,t) in enumerate([
             ("FCSMP2S1.DUP",0),("fcsmp2s1.pbn",9*60000),("FCSMP2S1.dup",11*60000),("FCSMP2S2.dup",9*60000)])]
@@ -52,5 +66,7 @@ class Test(unittest.TestCase):
             self.assertIn("1",json.loads((root/"donnes-nom-FCSMP2S1.json").read_text()))
             state=json.loads((inbox.parent/"state.json").read_text())["entries"]
             self.assertEqual([state[k+":0"]["status"] for k in "abcd"],["duplicate","published","duplicate","published"])
+            self.assertEqual(state["b:0"]["notification"],{"kind":"published","name":"FCSMP2S1.pbn","count":1,"date":""})
+            self.assertNotIn("notification",state["a:0"])
             process(root);self.assertEqual(len(list(root.glob("*.pbn"))),2)
 if __name__=="__main__":unittest.main()
