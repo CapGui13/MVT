@@ -323,7 +323,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <div id="tournoi-token-section" style="display:none">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.3rem">
       <p class="section-title" style="margin-bottom:0">Choisir un tournoi</p>
-      <button onclick="openGen2Fresh();" style="font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Générateur</button>
+      <button onclick="openGen2Fresh();" style="font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Importer</button>
     </div>
     <p class="section-sub" id="tournoi-sub">Chargement...</p>
     <div class="options-list" id="tournoi-list"></div>
@@ -502,7 +502,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 <!-- ÉCRAN GÉNÉRATEUR -->
 <div class="screen" id="s-gen">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
-    <p class="section-title" style="margin-bottom:0">Générateur</p>
+    <p class="section-title" style="margin-bottom:0">Importer</p>
     <button class="back-btn" onclick="goBack()">← Retour</button>
   </div>
 
@@ -622,8 +622,12 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <p class="section-sub" id="delete-sub">Chargement...</p>
   <div id="gmail-import-panel" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin:12px 0;">
     <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;">Import automatique Gmail <input type="checkbox" id="gmail-import-enabled" disabled onchange="setGmailImport(this.checked)"></label>
-    <div style="font-size:12px;color:var(--text2);margin-top:7px;">Boîte dédiée · DUP/PBN · doublons sur 10 min · calcul des PAR</div>
-    <div id="gmail-import-status" style="font-size:12px;margin-top:8px;" role="status">Chargement…</div>
+    <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;">Comps only <input type="checkbox" id="gmail-import-comps" disabled onchange="setGmailCompsOnly(this.checked)"></label>
+    <div style="font-size:12px;color:var(--text2);margin-top:5px;">Uniquement les fichiers sans date dans leur nom.</div>
+    <div id="gmail-import-status" style="font-size:13px;font-weight:600;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);" role="status">Chargement…</div>
+    <div id="gmail-import-times" style="font-size:12px;color:var(--text2);line-height:1.6;margin-top:5px;"></div>
+    <div id="gmail-import-last" style="font-size:12px;line-height:1.6;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);"></div>
+    <details id="gmail-import-history" style="font-size:12px;margin-top:10px;"><summary style="cursor:pointer;">Historique des imports (10 derniers fichiers)</summary><div id="gmail-import-history-list" style="line-height:1.6;margin-top:8px;"></div></details>
   </div>
   <div class="options-list" id="delete-list"></div>
 </div>
@@ -1078,11 +1082,11 @@ function ghPath(path){
   return String(path||'').split('/').map(encodeURIComponent).join('/');
 }
 
-async function ghReadFileBytes(path){
+async function ghReadFileBytes(path,ref='main'){
   const token=(localStorage.getItem('gh_token')||'').trim();
   if(!token || !hasValidGhToken()) throw new Error('Accès arbitre requis.');
   const {owner,repo}=getGhContext();
-  const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath(path)}?ref=main&t=${Date.now()}`;
+  const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath(path)}?ref=${encodeURIComponent(ref)}&t=${Date.now()}`;
   const res=await fetch(url,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}});
   if(res.status===401){ markGhTokenBad(); throw new Error('Token GitHub invalide.'); }
   if(!res.ok) throw new Error(`GitHub : erreur ${res.status}`);
@@ -1092,15 +1096,15 @@ async function ghReadFileBytes(path){
   return Uint8Array.from(bin,c=>c.charCodeAt(0));
 }
 
-async function ghReadTextFile(path){
-  const bytes=await ghReadFileBytes(path);
+async function ghReadTextFile(path,ref='main'){
+  const bytes=await ghReadFileBytes(path,ref);
   let text=new TextDecoder('utf-8').decode(bytes);
   if(text.includes('\uFFFD')) text=new TextDecoder('iso-8859-1').decode(bytes);
   return text;
 }
 
-async function ghReadJsonFile(path){
-  return JSON.parse(await ghReadTextFile(path));
+async function ghReadJsonFile(path,ref='main'){
+  return JSON.parse(await ghReadTextFile(path,ref));
 }
 
 // Token GitHub : clé du mode arbitre et seul moyen de lire les donnes privées (json/pbn)
@@ -3489,33 +3493,122 @@ buildTable();
 
 // ── Gestion des fichiers ──
 const GMAIL_IMPORT_CONFIG='gmail-import/config.json';
-async function refreshGmailImport(){
-  const input=document.getElementById('gmail-import-enabled');
-  const status=document.getElementById('gmail-import-status');
-  input.disabled=true; input.checked=false;
-  if(!hasValidGhToken()){status.textContent='Accès arbitre requis.';return;}
-  try{
-    let config;
-    try{config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);}
-    catch(e){if(!String(e.message).includes('404'))throw e; status.textContent='Automatisation non installée.';return;}
-    input.checked=config.enabled===true;
-    input.disabled=false;
-    status.textContent=input.checked?'Activé — la boîte doit avoir son déclencheur installé.':'Désactivé.';
-  }catch(e){status.textContent='État indisponible : '+e.message;}
+let gmailMonitorTimer=null,gmailMonitorBusy=false,gmailSettingsBusy=false,gmailMonitorEpoch=0;
+function gmailMonitorActive(){return hasValidGhToken()&&document.getElementById('s-delete').classList.contains('active')&&!document.hidden;}
+function gmailMonitorRows(state,monitor,receipts){
+  const merged=new Map();
+  for(const item of monitor?.recent||[])merged.set(item.key,{...item,status:item.filtered?'filtered':'queued'});
+  for(const [key,record] of Object.entries(state?.entries||{})){
+    const old=merged.get(key)||{};
+    const row={...old,...record,key,name:record.name||record.notification?.name||old.name||record.base||'Fichier',received:record.received||old.received||0};
+    const kind=record.notification?.kind;
+    row.confirmation=kind?receipts?.['MVTREF'+key.replace(':','A')+(kind==='published'?'OK':'KO')]?.status||'waiting':null;
+    row.count=record.notification?.count||null;
+    merged.set(key,row);
+  }
+  return [...merged.values()].sort((a,b)=>(b.received||0)-(a.received||0));
 }
-async function setGmailImport(enabled){
+function gmailMonitorTime(ms){
+  return ms?new Date(ms).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+}
+async function gmailOptional(path,ref='main'){
+  try{return await ghReadJsonFile(path,ref);}
+  catch(e){if(String(e.message).includes('404'))return null;throw e;}
+}
+function stopGmailMonitor(){
+  clearInterval(gmailMonitorTimer);gmailMonitorTimer=null;gmailMonitorEpoch++;
+}
+function startGmailMonitor(){
+  if(gmailMonitorTimer!==null)return;
+  gmailMonitorTimer=setInterval(()=>{
+    if(!hasValidGhToken()||!document.getElementById('s-delete').classList.contains('active')){stopGmailMonitor();return;}
+    if(!document.hidden)void refreshGmailImport();
+  },20000);
+}
+async function refreshGmailImport(){
+  if(gmailMonitorBusy||gmailSettingsBusy||!gmailMonitorActive())return;
+  gmailMonitorBusy=true;
+  const epoch=gmailMonitorEpoch;
+  const token=getToken();
+  const valid=()=>epoch===gmailMonitorEpoch&&getToken()===token&&gmailMonitorActive();
   const input=document.getElementById('gmail-import-enabled');
+  const comps=document.getElementById('gmail-import-comps');
   const status=document.getElementById('gmail-import-status');
-  input.disabled=true;status.textContent='Enregistrement…';
+  const times=document.getElementById('gmail-import-times');
+  const last=document.getElementById('gmail-import-last');
+  const history=document.getElementById('gmail-import-history-list');
+  try{
+    const config=await gmailOptional(GMAIL_IMPORT_CONFIG);
+    if(!valid())return;
+    if(!config){input.disabled=true;comps.disabled=true;status.textContent='Automatisation non installée.';return;}
+    input.checked=config.enabled===true;input.disabled=false;
+    comps.checked=config.compsOnly===true;comps.disabled=!input.checked;
+    const [monitor,state,receipts]=await Promise.all([
+      gmailOptional('gmail-import/monitor.json','gmail-monitor'),
+      gmailOptional('gmail-import/state.json'),
+      gmailOptional('gmail-import/notifications.json')
+    ]);
+    if(!valid()||gmailSettingsBusy)return;
+    const rows=gmailMonitorRows(state,monitor,receipts);
+    const pending=rows.filter(r=>r.status==='queued'&&r.received>=Date.parse(config.activatedAt||''));
+    const lastSuccess=rows.find(r=>r.status==='published');
+    const age=monitor?.checkedAt?Date.now()-monitor.checkedAt:Infinity;
+    if(!input.checked){status.textContent='Désactivé';status.style.color='var(--text2)';}
+    else if(!monitor){status.textContent='Suivi en attente de la première vérification';status.style.color='#fbbf24';}
+    else if(monitor.status==='error'||age>12*60000){status.textContent=monitor.status==='error'?'Erreur de vérification Gmail':'Vérification Gmail en retard';status.style.color='#f87171';}
+    else if(pending.length){status.textContent=pending.length+' fichier(s) transmis — traitement GitHub en attente ou en cours';status.style.color='#fbbf24';}
+    else if(monitor.status==='interrupted'){status.textContent='Réglage modifié — reprise à la prochaine vérification';status.style.color='#fbbf24';}
+    else{status.textContent='En attente de nouveaux mails';status.style.color='#4ade80';}
+    times.textContent='';
+    if(monitor){
+      const t=document.createElement('div');t.textContent='Dernière vérification : '+gmailMonitorTime(monitor.checkedAt);times.appendChild(t);
+      if(input.checked){
+        const n=document.createElement('div');
+        const next=(monitor.startedAt||monitor.checkedAt)+5*60000;
+        n.textContent='Prochaine vérification estimée : '+(next<=Date.now()?'imminente / en retard':gmailMonitorTime(next));times.appendChild(n);
+      }
+      if(monitor.notificationError){const n=document.createElement('div');n.textContent='Alerte : erreur lors de l’envoi des confirmations.';n.style.color='#f87171';times.appendChild(n);}
+    }
+    const label=r=>({published:'Réussi',duplicate:'Doublon ignoré',filtered:'Filtré (Comps only)',failed:'Échec — nouvelle tentative possible',queued:'Transmis à GitHub'})[r.status]||r.status;
+    const confirmation=r=>r.confirmation==='sent'?' · Confirmation envoyée':r.confirmation==='pending'?' · Envoi en cours / à vérifier':r.confirmation==='waiting'?' · Confirmation en attente':'';
+    last.textContent='';
+    if(lastSuccess){
+      const a=document.createElement('div');a.textContent='Dernier import réussi';a.style.color='var(--text2)';last.appendChild(a);
+      const b=document.createElement('div');b.textContent=lastSuccess.name;b.style.fontWeight='600';last.appendChild(b);
+      const d=document.createElement('div');d.textContent=(lastSuccess.count?lastSuccess.count+' donnes · ':'')+gmailMonitorTime(lastSuccess.publishedAt||lastSuccess.received)+confirmation(lastSuccess);last.appendChild(d);
+    }else last.textContent='Aucun import réussi enregistré.';
+    history.textContent='';
+    for(const r of rows.slice(0,10)){
+      const item=document.createElement('div');item.style.cssText='padding:7px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere;';
+      const name=document.createElement('div');name.textContent=r.name;name.style.fontWeight='600';item.appendChild(name);
+      const detail=document.createElement('div');detail.style.color='var(--text2)';detail.textContent=gmailMonitorTime(r.received)+' · '+label(r)+(r.count?' · '+r.count+' donnes':'')+confirmation(r);item.appendChild(detail);
+      history.appendChild(item);
+    }
+    if(!rows.length)history.textContent='Aucun fichier enregistré.';
+  }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';times.textContent='';last.textContent='';history.textContent='';}}
+  finally{gmailMonitorBusy=false;}
+}
+async function saveGmailSettings(change){
+  if(gmailSettingsBusy||!hasValidGhToken())return;
+  gmailSettingsBusy=true;gmailMonitorEpoch++;
+  const input=document.getElementById('gmail-import-enabled'),comps=document.getElementById('gmail-import-comps'),status=document.getElementById('gmail-import-status');
+  input.disabled=true;comps.disabled=true;status.textContent='Enregistrement…';
   try{
     const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
-    const next={...config,enabled:!!enabled,activatedAt:enabled?new Date().toISOString():config.activatedAt||null};
+    const next={...config,...change};
+    if(change.enabled===true&&config.enabled!==true)next.activatedAt=new Date().toISOString();
     const result=await ghUpload(GMAIL_IMPORT_CONFIG,JSON.stringify(next,null,2));
     if(!result.ok)throw new Error(result.msg);
   }catch(e){alert('Import Gmail : '+e.message);}
-  await refreshGmailImport();
+  finally{gmailSettingsBusy=false;}
+  // Une lecture précédente peut encore être en cours ; son résultat a été invalidé.
+  if(gmailMonitorBusy)setTimeout(()=>void refreshGmailImport(),500);
+  else await refreshGmailImport();
 }
+function setGmailImport(enabled){return saveGmailSettings({enabled:!!enabled});}
+function setGmailCompsOnly(enabled){return saveGmailSettings({compsOnly:!!enabled});}
 async function loadDeleteList(){
+  startGmailMonitor();
   void refreshGmailImport();
   const list=document.getElementById('delete-list');
   const sub=document.getElementById('delete-sub');
@@ -3745,7 +3838,7 @@ function clearPrivateSessionData(){
   // simplement en réaffichant un écran via les DevTools.
   const emptyHtmlIds=[
     'tournoi-list','delete-list','liste-donnes-chips','visu-content',
-    'gen-preview','events-list'
+    'gen-preview','events-list','gmail-import-times','gmail-import-last','gmail-import-history-list'
   ];
   emptyHtmlIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
   const emptyTextIds=[
@@ -3761,7 +3854,8 @@ function clearPrivateSessionData(){
   const donnesInput=document.getElementById('donnes-input'); if(donnesInput) donnesInput.value='';
   const pbnInput=document.getElementById('pbn-input'); if(pbnInput) pbnInput.value='';
   try{ gameDate=''; sessionBase=''; sessionSourceDate=''; }catch(e){}
-  const gmailToggle=document.getElementById('gmail-import-enabled'); if(gmailToggle){gmailToggle.checked=false;gmailToggle.disabled=true;}
+  ['gmail-import-enabled','gmail-import-comps'].forEach(id=>{const el=document.getElementById(id);if(el){el.checked=false;el.disabled=true;}});
+  try{stopGmailMonitor();}catch(e){}
   try{ buildTable(); }catch(e){}
   updateListeDonnesBtn();
 }
