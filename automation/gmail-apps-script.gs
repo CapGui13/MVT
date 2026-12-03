@@ -52,28 +52,26 @@ function noticeMessage(record,marker){
     const boards=(source.match(/^\[Board "\d+"\]/gm)||[]).length;
     const pars=(source.match(/^\[ParContract "/gm)||[]).length;
     if(count!==n.count||boards!==count||pars!==count)return null;
-    return {subject:'MVT - Import réussi - '+name+' ['+marker+']',body:[
+    return {subject:'Import réussi - '+name,body:[
       'Le fichier a été importé avec succès.',
       'Fichier reçu : '+name,
       'Séance : '+(n.date||name.replace(/\.(dup|pbn)$/i,'')),
       'Donnes importées : '+count,
       'PAR calculés : '+pars,
       'Publication PBN et JSON : réussie',
-      'https://capgui13.github.io/MVT/'
+      '', 'Référence : '+marker
     ].join('\n')};
   }
-  return {subject:'MVT - Import en échec - '+name+' ['+marker+']',body:[
+  return {subject:'Import en échec - '+name,body:[
     'Le fichier n’a pas pu être publié à ce stade.',
     'Fichier reçu : '+name,
     'Le traitement automatique pourra être retenté. Une confirmation sera envoyée si la publication réussit.',
-    'https://capgui13.github.io/MVT/'
+    '', 'Référence : '+marker
   ].join('\n')};
 }
 function sendNotice(email,message){
   // Utiliser Gmail API pour que le message figure dans les éléments envoyés.
-  const match=message.subject.match(/ \[(MVTREF[A-Za-z0-9]+)\]$/);
-  if(!match)throw new Error('Référence de notification absente');
-  const subjectText=message.subject.slice(0,match.index);
+  const subjectText=message.subject;
   // RFC 2047 : mots encodés courts, sans couper les caractères Unicode.
   const chunks=[];let chunk='';
   for(const ch of subjectText){
@@ -81,7 +79,7 @@ function sendNotice(email,message){
     chunk+=ch;
   }
   if(chunk)chunks.push(chunk);
-  const encodedSubject=chunks.map(s=>'=?UTF-8?B?'+Utilities.base64Encode(Utilities.newBlob(s).getBytes())+'?=').join('\r\n ')+'\r\n ['+match[1]+']';
+  const encodedSubject=chunks.map(s=>'=?UTF-8?B?'+Utilities.base64Encode(Utilities.newBlob(s).getBytes())+'?=').join('\r\n ');
   const body=Utilities.base64Encode(Utilities.newBlob(message.body).getBytes());
   const mime=['To: '+email,'Subject: '+encodedSubject,'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',body.match(/.{1,76}/g).join('\r\n')].join('\r\n');
   const raw=Utilities.base64EncodeWebSafe(Utilities.newBlob(mime).getBytes()).replace(/=+$/,'');
@@ -108,7 +106,7 @@ function notifyMvt(config){
     if(!message)continue;
     // Si l'envoi précédent a réussi mais que l'accusé GitHub a échoué,
     // retrouver le message envoyé. Attendre 15 min avant un nouvel essai ambigu.
-    const sent=Gmail.Users.Messages.list('me',{q:'in:sent subject:"'+marker+'"',maxResults:1});
+    const sent=Gmail.Users.Messages.list('me',{q:'in:sent "'+marker+'"',maxResults:1});
     let id=sent.messages?.[0]?.id;
     const pending=receipts[marker];
     if(!id&&pending?.status==='pending'&&Date.now()-pending.at<15*60*1000)continue;
