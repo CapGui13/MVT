@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Conversion stricte DUP/PBN vers PBN calculé. Aucune donne partielle publiée."""
+"""Conversion stricte DUP/PBN/DLM vers PBN calculé. Aucune donne partielle publiée."""
 from dataclasses import dataclass
 import re
 from pathlib import Path
@@ -137,12 +137,64 @@ def validate_boards(boards):
         raise ValueError("Aucune donne ou numéros répétés")
     return sorted(boards,key=lambda b:b.number)
 
+def read_dlm(raw):
+    # Duplimate/WinDup: 26 base-16 letters encode successive pairs of
+    # cards in SHDC / AKQ...2 order. The selected board range is explicit.
+    # Format reference: https://www.horiyan.net/txt2pbn/DLM-File-Format.pdf
+    try:
+        text=raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text=raw.decode("latin-1")
+    if not re.search(r"(?im)^\s*\[Document\]\s*$",text):
+        raise ValueError("En-tête DLM non reconnu")
+    def field(name, required=True):
+        matches=re.findall(r"(?im)^\s*"+re.escape(name)+r"\s*=\s*(\d+)\s*$",text)
+        if len(matches)>1 or (required and not matches):
+            raise ValueError("Paramètre DLM manquant ou répété")
+        return int(matches[0]) if matches else None
+    first,last=field("From board"),field("To board")
+    if not 1<=first<=last<=40:
+        raise ValueError("Plage DLM hors capacité MVT (1 à 40)")
+    if field("Crypto key",False) not in (None,0):
+        raise ValueError("DLM chiffré non pris en charge")
+    entries={}
+    duplicates={}
+    for line in text.splitlines():
+        m=re.fullmatch(r"\s*(Board|Duplicates)\s+(\d+)\s*=\s*(.*?)\s*",line,re.I)
+        if not m:
+            continue
+        number=int(m[2])
+        if not first<=number<=last:
+            continue
+        dest=entries if m[1].lower()=="board" else duplicates
+        if number in dest:
+            raise ValueError("Donne ou compteur DLM répété")
+        dest[number]=m[3]
+    out=[]
+    for number in range(first,last+1):
+        m=re.fullmatch(r"([a-p]{26})(\d{3})",entries.get(number,""))
+        if not m or not re.fullmatch(r"\d+",duplicates.get(number,"")):
+            raise ValueError("Donne DLM incomplète ou illisible")
+        hands=[[] for _ in SEATS]
+        checksum=number^int(duplicates[number])
+        for i,char in enumerate(m[1]):
+            value=ord(char)-ord("a")
+            checksum^=value+1
+            hands[value//4].append(2*i)
+            hands[value%4].append(2*i+1)
+        if checksum!=int(m[2]):
+            raise ValueError("Checksum de donne DLM invalide")
+        out.append(board(number,"N:"+" ".join(card_hand(h) for h in hands)))
+    return validate_boards(out)
+
 def read_boards(name, raw):
     suffix=Path(name).suffix.lower()
     if suffix==".pbn":
         return read_pbn(raw)
     if suffix==".dup":
         return read_dup(raw)
+    if suffix==".dlm":
+        return read_dlm(raw)
     raise ValueError("Format non pris en charge")
 
 def enrich(boards):
