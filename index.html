@@ -42,13 +42,13 @@
   .section-title{font-size:15px;font-weight:600;color:var(--text);margin-bottom:.3rem}
   .section-sub{font-size:12px;color:var(--text2);margin-bottom:.8rem}
   @media(max-width:420px){
-    #gmail-home-header{--gmail-header-gap:4px;--gmail-inner-gap:3px;--gmail-check-column:1 / span 2;--gmail-status-size:11px;--gmail-time-size:10px;--gmail-import-size:11px;--gmail-import-padding:6px;}
+    #gmail-home-header{--gmail-header-gap:4px;--gmail-inner-gap:3px;--gmail-check-column:1 / span 2;--gmail-status-size:11px;--gmail-time-size:11px;--gmail-import-size:11px;--gmail-import-padding:6px;}
     #gmail-home-header .section-title{font-size:13px;}
     #gmail-home-header .section-sub{font-size:11px;}
     #gmail-home-header{grid-template-rows:minmax(24px,auto) minmax(22px,auto)!important;}
     #gmail-import-home{grid-template-rows:minmax(24px,auto) minmax(22px,auto)!important;grid-template-rows:subgrid!important;}
     #gmail-import-status{appearance:none;-webkit-appearance:none;display:block;line-height:1.45;min-height:20px;padding:2px 0!important;}
-    #gmail-import-times{line-height:1.45!important;padding:2px 0;}
+    #gmail-import-times{line-height:20px!important;padding:2px 0;font-weight:500;overflow:visible;color:color-mix(in srgb,var(--text2) 85%,var(--text) 15%)!important;}
     #gmail-import-check{grid-column:var(--gmail-check-column,1)!important;}
   }
   @media(max-width:340px){
