@@ -321,8 +321,12 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div style="margin:1.5rem 0;border-top:1px solid var(--border)"></div>
   </div>
   <div id="tournoi-token-section" style="display:none">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.3rem">
-      <p class="section-title" style="margin-bottom:0">Choisir un tournoi</p>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:.3rem">
+      <p class="section-title" style="margin-bottom:0;min-width:0">Choisir un tournoi</p>
+      <div id="gmail-import-home" style="display:flex;align-items:baseline;justify-content:center;gap:6px;min-width:0;flex:1;">
+        <div id="gmail-import-status" style="font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;text-align:center;" role="status"></div>
+        <div id="gmail-import-times" style="font-size:12px;color:var(--text2);line-height:1.6;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;"></div>
+      </div>
       <button onclick="openGen2Fresh();" style="font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Importer</button>
     </div>
     <p class="section-sub" id="tournoi-sub">Chargement...</p>
@@ -619,10 +623,6 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <div id="gmail-import-panel" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin:12px 0;">
     <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600;">Import automatique Gmail <input type="checkbox" id="gmail-import-enabled" disabled onchange="setGmailImport(this.checked)"></label>
     <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding-left:14px;">Comps only <input type="checkbox" id="gmail-import-comps" disabled onchange="setGmailCompsOnly(this.checked)"></label>
-    <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
-      <div id="gmail-import-status" style="font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;" role="status">Chargement…</div>
-      <div id="gmail-import-times" style="font-size:12px;color:var(--text2);line-height:1.6;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;"></div>
-    </div>
   </div>
   <div class="options-list" id="delete-list"></div>
 </div>
@@ -3478,7 +3478,10 @@ buildTable();
 // ── Gestion des fichiers ──
 const GMAIL_IMPORT_CONFIG='gmail-import/config.json';
 let gmailMonitorTimer=null,gmailCountdownTimer=null,gmailNextCheck=null,gmailCountdownEnabled=false,gmailMonitorBusy=false,gmailSettingsBusy=false,gmailMonitorEpoch=0;
-function gmailMonitorActive(){return hasValidGhToken()&&document.getElementById('s-delete').classList.contains('active')&&!document.hidden;}
+function gmailMonitorOnScreen(){
+  return hasValidGhToken()&&['s-tournoi','s-delete'].some(id=>document.getElementById(id).classList.contains('active'));
+}
+function gmailMonitorActive(){return gmailMonitorOnScreen()&&!document.hidden;}
 function gmailMonitorRows(state,monitor,receipts){
   const merged=new Map();
   for(const item of monitor?.recent||[])merged.set(item.key,{...item,status:item.filtered?'filtered':'queued'});
@@ -3535,13 +3538,35 @@ function stopGmailMonitor(){
   document.getElementById('gmail-import-times').textContent='';
 }
 function startGmailMonitor(){
-  if(gmailMonitorTimer!==null)return;
+  if(gmailMonitorTimer!==null||!gmailMonitorOnScreen())return;
   gmailCountdownTimer=setInterval(renderGmailCountdown,1000);
   gmailMonitorTimer=setInterval(()=>{
-    if(!hasValidGhToken()||!document.getElementById('s-delete').classList.contains('active')){stopGmailMonitor();return;}
+    if(!gmailMonitorOnScreen()){stopGmailMonitor();return;}
     if(!document.hidden)void refreshGmailImport();
   },20000);
+  if(!document.hidden)void refreshGmailImport();
 }
+function syncGmailMonitorScreen(){
+  if(gmailMonitorOnScreen()){
+    startGmailMonitor();
+    renderGmailCountdown();
+  }else if(gmailMonitorTimer!==null){
+    stopGmailMonitor();
+  }
+}
+// Suivre les changements d’écran (y compris les retours et la validation du token).
+const gmailScreenObserver=new MutationObserver(syncGmailMonitorScreen);
+for(const id of ['s-tournoi','s-delete']){
+  gmailScreenObserver.observe(document.getElementById(id),{attributes:true,attributeFilter:['class']});
+}
+document.addEventListener('visibilitychange',()=>{
+  if(gmailMonitorActive()){
+    startGmailMonitor();
+    renderGmailCountdown();
+    void refreshGmailImport();
+  }
+});
+syncGmailMonitorScreen();
 async function refreshGmailImport(){
   if(gmailMonitorBusy||gmailSettingsBusy||!gmailMonitorActive())return;
   gmailMonitorBusy=true;
@@ -3569,7 +3594,10 @@ async function refreshGmailImport(){
     status.textContent=label;status.style.color=color;
     setGmailCountdown(input.checked,monitor);
   }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';setGmailCountdown(false,null);}}
-  finally{gmailMonitorBusy=false;}
+  finally{
+    gmailMonitorBusy=false;
+    if(epoch!==gmailMonitorEpoch&&gmailMonitorActive()&&!gmailSettingsBusy)void refreshGmailImport();
+  }
 }
 async function saveGmailSettings(change){
   if(gmailSettingsBusy||!hasValidGhToken())return;
