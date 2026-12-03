@@ -33,6 +33,91 @@ function listParts(part, out){
   if(part.filename && /\.(dup|pbn)$/i.test(part.filename))out.push(part);
   (part.parts||[]).forEach(p=>listParts(p,out));
 }
+// Une notification n'est produite qu'après le commit du registre de publication.
+// Les accusés sont privés et indépendants de la file d'import.
+function noticeMarker(key,kind){
+  if(!/^[a-zA-Z0-9]+:\d+$/.test(key)||!['published','failed'].includes(kind))throw new Error('Identifiant de notification invalide');
+  return 'MVTREF'+key.replace(':','A')+(kind==='published'?'OK':'KO');
+}
+function noticeMessage(record,marker){
+  const n=record.notification;
+  const name=String(n.name).replace(/[\r\n]/g,' ');
+  if(n.kind==='published'){
+    if(typeof record.base!=='string'||!record.base.startsWith('donnes')||/[\/\\\x00]/.test(record.base))throw new Error('Nom de publication invalide');
+    const data=privateJson(record.base+'.json');
+    const pbn=github(record.base+'.pbn');
+    if(!data||!pbn||!pbn.content)return null;
+    const source=Utilities.newBlob(Utilities.base64Decode(pbn.content.replace(/\s/g,''))).getDataAsString('UTF-8');
+    const count=Object.keys(data).filter(k=>/^\d+$/.test(k)).length;
+    const boards=(source.match(/^\[Board "\d+"\]/gm)||[]).length;
+    const pars=(source.match(/^\[ParContract "/gm)||[]).length;
+    if(count!==n.count||boards!==count||pars!==count)return null;
+    return {subject:'MVT - Import réussi - '+name+' ['+marker+']',body:[
+      'Le fichier a été importé avec succès.',
+      'Fichier reçu : '+name,
+      'Séance : '+(n.date||name.replace(/\.(dup|pbn)$/i,'')),
+      'Donnes importées : '+count,
+      'PAR calculés : '+pars,
+      'Publication PBN et JSON : réussie',
+      'https://capgui13.github.io/MVT/'
+    ].join('\n')};
+  }
+  return {subject:'MVT - Import en échec - '+name+' ['+marker+']',body:[
+    'Le fichier n’a pas pu être publié à ce stade.',
+    'Fichier reçu : '+name,
+    'Le traitement automatique pourra être retenté. Une confirmation sera envoyée si la publication réussit.',
+    'https://capgui13.github.io/MVT/'
+  ].join('\n')};
+}
+function sendNotice(email,message){
+  // Utiliser Gmail API pour que le message figure dans les éléments envoyés.
+  const encodedSubject=Utilities.base64Encode(Utilities.newBlob(message.subject).getBytes());
+  const body=Utilities.base64Encode(Utilities.newBlob(message.body).getBytes());
+  const mime=['To: '+email,'Subject: =?UTF-8?B?'+encodedSubject+'?=','MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: base64','',body].join('\r\n');
+  const raw=Utilities.base64EncodeWebSafe(Utilities.newBlob(mime).getBytes()).replace(/=+$/,'');
+  const response=UrlFetchApp.fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send',{
+    method:'post',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},contentType:'application/json',
+    payload:JSON.stringify({raw}),muteHttpExceptions:true
+  });
+  const status=response.getResponseCode();
+  if(status!==200)throw new Error('Gmail HTTP '+status+' (envoi)');
+  return JSON.parse(response.getContentText()).id;
+}
+function notifyMvt(config){
+  const state=privateJson('gmail-import/state.json');
+  if(!state)return;
+  const path='gmail-import/notifications.json';
+  let remote=github(path);
+  const receipts=remote?JSON.parse(Utilities.newBlob(Utilities.base64Decode(remote.content.replace(/\s/g,''))).getDataAsString('UTF-8')):{};
+  for(const [key,record] of Object.entries(state.entries||{})){
+    const n=record.notification;
+    if(!n||record.status!==n.kind||Date.now()<(n.notBefore||0))continue;
+    const marker=noticeMarker(key,n.kind);
+    if(receipts[marker]?.status==='sent')continue;
+    const message=noticeMessage(record,marker);
+    if(!message)continue;
+    // Si l'envoi précédent a réussi mais que l'accusé GitHub a échoué,
+    // retrouver le message envoyé. Attendre 15 min avant un nouvel essai ambigu.
+    const sent=Gmail.Users.Messages.list('me',{q:'in:sent subject:"'+marker+'"',maxResults:1});
+    let id=sent.messages?.[0]?.id;
+    const pending=receipts[marker];
+    if(!id&&pending?.status==='pending'&&Date.now()-pending.at<15*60*1000)continue;
+    function saveReceipt(value){
+      receipts[marker]=value;
+      const payload={message:'MVT : suivi des notifications',branch:'main',content:Utilities.base64Encode(Utilities.newBlob(JSON.stringify(receipts)).getBytes())};
+      if(remote)payload.sha=remote.sha;
+      const written=github(path,'put',payload);
+      remote=written.content;
+    }
+    if(!id){
+      saveReceipt({status:'pending',at:Date.now()});
+      id=sendNotice(config.email,message);
+      if(!id)throw new Error('Confirmation Gmail absente');
+    }
+    saveReceipt({status:'sent',id,at:Date.now()});
+    console.log('Notification MVT envoyée : '+n.kind);
+  }
+}
 function pollMvt(){
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(1000))return;
@@ -41,6 +126,8 @@ function pollMvt(){
     if(!config || config.enabled!==true)return;
     const profile=Gmail.Users.getProfile('me');
     if(profile.emailAddress.toLowerCase()!==config.email.toLowerCase())throw new Error('Compte Gmail incorrect');
+    // La notification ne doit jamais bloquer la réception des nouveaux fichiers.
+    try{notifyMvt(config);}catch(e){console.warn('Notification MVT : '+e.message);}
     const activated=Date.parse(config.activatedAt);
     if(!Number.isFinite(activated))throw new Error('Date d’activation invalide');
     const props=PropertiesService.getScriptProperties();
