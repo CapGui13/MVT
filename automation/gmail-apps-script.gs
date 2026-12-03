@@ -3,10 +3,10 @@
 const REPO='CapGui13/MVT-Private';
 const API='https://api.github.com/repos/'+REPO+'/contents/';
 const WINDOW_MS=15*60*1000;
-function github(path, method, body){
+function github(path, method, body, ref){
   const token=PropertiesService.getScriptProperties().getProperty('MVT_GITHUB_TOKEN');
   if(!token) throw new Error('Propriété MVT_GITHUB_TOKEN manquante');
-  const response=UrlFetchApp.fetch(API+path.split('/').map(encodeURIComponent).join('/'), {
+  const response=UrlFetchApp.fetch(API+path.split('/').map(encodeURIComponent).join('/')+(ref?'?ref='+encodeURIComponent(ref):''), {
     method:method||'get', headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json'},
     contentType:'application/json', payload:body?JSON.stringify(body):undefined, muteHttpExceptions:true
   });
@@ -126,16 +126,42 @@ function notifyMvt(config){
     console.log('Notification MVT envoyée : '+n.kind);
   }
 }
+// Même reconnaissance de date que sessionIdentity dans MVT.
+function hasSessionDate(name){
+  const stem=String(name).replace(/\.(pbn|dup|json)$/i,'');
+  for(const m of stem.matchAll(/(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)/g)){
+    const dt=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+    if(+m[1]>=1900&&+m[1]<=2199&&dt.getUTCFullYear()===+m[1]&&dt.getUTCMonth()===+m[2]-1&&dt.getUTCDate()===+m[3])return true;
+  }
+  return false;
+}
+// Un seul petit commit par vérification, sur une branche dédiée : pas de workflow
+// ni de conflit avec les publications sur main.
+function writeMonitor(report){
+  const path='gmail-import/monitor.json',branch='gmail-monitor';
+  const remote=github(path,'get',undefined,branch);
+  const old=remote?JSON.parse(Utilities.newBlob(Utilities.base64Decode(remote.content.replace(/\s/g,''))).getDataAsString('UTF-8')):{};
+  const items=new Map((old.recent||[]).map(e=>[e.key,e]));
+  for(const e of report.recent)items.set(e.key,e);
+  const value={...report,recent:[...items.values()].sort((a,b)=>b.received-a.received).slice(0,30)};
+  if(report.status==='ok')value.lastSuccessAt=report.checkedAt;
+  else if(old.lastSuccessAt)value.lastSuccessAt=old.lastSuccessAt;
+  const payload={message:'MVT : état de la vérification Gmail',branch,content:Utilities.base64Encode(Utilities.newBlob(JSON.stringify(value)).getBytes())};
+  if(remote)payload.sha=remote.sha;
+  github(path,'put',payload);
+}
 function pollMvt(){
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(1000))return;
+  let report=null;
   try{
     const config=privateJson('gmail-import/config.json');
     if(!config || config.enabled!==true)return;
+    report={startedAt:Date.now(),status:'ok',recent:[],queued:0,filtered:0,detected:0};
     const profile=Gmail.Users.getProfile('me');
     if(profile.emailAddress.toLowerCase()!==config.email.toLowerCase())throw new Error('Compte Gmail incorrect');
     // La notification ne doit jamais bloquer la réception des nouveaux fichiers.
-    try{notifyMvt(config);}catch(e){console.warn('Notification MVT : '+e.message);}
+    try{notifyMvt(config);}catch(e){report.notificationError=true;console.warn('Notification MVT : '+e.message);}
     const activated=Date.parse(config.activatedAt);
     if(!Number.isFinite(activated))throw new Error('Date d’activation invalide');
     const props=PropertiesService.getScriptProperties();
@@ -160,10 +186,15 @@ function pollMvt(){
     // Les fenêtres de doublons doivent être ancrées sur le premier mail reçu.
     messages.sort((a,b)=>a.received-b.received||a.item.id.localeCompare(b.item.id));
     let queued=0;
+    report.detected=messages.length;
     for(const {item,msg,received,path} of messages){
         const parts=[];listParts(msg.payload,parts);
         const files=[];
         for(const p of parts){
+          if(config.compsOnly===true&&hasSessionDate(p.filename)){
+            files.push({name:p.filename,filtered:true});
+            continue;
+          }
           const body=p.body||{};
           if(Number(body.size)>512000)throw new Error('Pièce jointe trop volumineuse');
           const attachment=body.attachmentId?gmailJson('messages/'+encodeURIComponent(item.id)+'/attachments/'+encodeURIComponent(body.attachmentId)):body;
@@ -180,15 +211,23 @@ function pollMvt(){
         if(!files.length)continue;
         // Réexaminer l’interrupteur avant toute transmission.
         const current=privateJson('gmail-import/config.json');
-        if(!current||current.enabled!==true||current.activatedAt!==config.activatedAt)return;
+        if(!current||current.enabled!==true||current.activatedAt!==config.activatedAt||(current.compsOnly===true)!==(config.compsOnly===true)){report.status='interrupted';return;}
         const payload=JSON.stringify({id:item.id,received,files});
         if(payload.length>950000)throw new Error('Message trop volumineux pour la file privée');
         github(path,'put',{message:'MVT : message entrant '+item.id,branch:'main',content:Utilities.base64Encode(Utilities.newBlob(payload).getBytes())});
         queued++;
+        files.forEach((f,i)=>{
+          report.recent.push({key:item.id+':'+i,name:f.name,received,filtered:f.filtered===true});
+          if(f.filtered)report.filtered++;else report.queued++;
+        });
     }
     props.setProperty('MVT_CURSOR',String(now));
     console.log('Messages à importer : '+messages.length+' ; transmis à GitHub : '+queued);
-  }finally{lock.releaseLock();}
+  }catch(e){if(report){report.status='error';report.error='Échec de la vérification Gmail (voir le journal Apps Script).';}throw e;}
+  finally{
+    if(report){report.checkedAt=Date.now();try{writeMonitor(report);}catch(e){console.warn('Suivi MVT indisponible : '+e.message);}}
+    lock.releaseLock();
+  }
 }
 function installMvtTrigger(){
   const config=privateJson('gmail-import/config.json');
