@@ -41,6 +41,15 @@
   .btn-go:active{opacity:0.8}
   .section-title{font-size:15px;font-weight:600;color:var(--text);margin-bottom:.3rem}
   .section-sub{font-size:12px;color:var(--text2);margin-bottom:.8rem}
+  @media(max-width:420px){
+    #gmail-home-header{--gmail-header-gap:4px;--gmail-inner-gap:3px;--gmail-status-size:11px;--gmail-time-size:10px;--gmail-import-size:11px;--gmail-import-padding:6px;}
+    #gmail-home-header .section-title{font-size:13px;}
+    #gmail-home-header .section-sub{font-size:11px;}
+  }
+  @media(max-width:340px){
+    #gmail-home-header{--gmail-header-gap:3px;--gmail-inner-gap:2px;--gmail-status-size:10px;--gmail-time-size:10px;--gmail-import-size:10px;--gmail-import-padding:4px;}
+    #gmail-home-header .section-title{font-size:12px;}
+  }
   .back-btn{display:inline-flex;align-items:center;gap:4px;border:none;background:none;color:var(--text2);font-size:13px;cursor:pointer;font-family:inherit;margin-bottom:1.1rem;padding:0;}
 
   /* Options */
@@ -321,14 +330,14 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div style="margin:1.5rem 0;border-top:1px solid var(--border)"></div>
   </div>
   <div id="tournoi-token-section" style="display:none">
-    <div style="display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;column-gap:8px;row-gap:3px;margin-bottom:.3rem">
+    <div id="gmail-home-header" style="display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:center;column-gap:var(--gmail-header-gap,8px);row-gap:3px;margin-bottom:.3rem">
       <p class="section-title" style="margin-bottom:0;min-width:0;grid-column:1;grid-row:1">Choisir un tournoi</p>
-      <div id="gmail-import-home" style="display:grid;grid-column:2;grid-row:1 / span 2;grid-template-columns:minmax(0,max-content) auto;grid-template-rows:subgrid;align-self:stretch;align-items:center;justify-content:center;column-gap:6px;min-width:0;">
-        <button type="button" id="gmail-import-status" style="grid-column:1;grid-row:1;justify-self:center;font-family:inherit;font-size:13px;font-weight:600;min-width:0;overflow-wrap:anywhere;text-align:center;background:none;border:0;padding:0;opacity:1;color:inherit;" aria-live="polite" onclick="openGmailDiagnostic()" disabled></button>
-        <div id="gmail-import-times" style="grid-column:2;grid-row:1;font-size:12px;color:var(--text2);line-height:1.6;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;"></div>
+      <div id="gmail-import-home" style="display:grid;grid-column:2;grid-row:1 / span 2;grid-template-columns:minmax(min-content,max-content) auto;grid-template-rows:subgrid;align-self:stretch;align-items:center;justify-content:center;column-gap:var(--gmail-inner-gap,6px);min-width:0;">
+        <button type="button" id="gmail-import-status" style="grid-column:1;grid-row:1;justify-self:center;font-family:inherit;font-size:var(--gmail-status-size,13px);font-weight:600;min-width:0;overflow-wrap:normal;word-break:normal;text-align:center;background:none;border:0;padding:0;opacity:1;color:inherit;" aria-live="polite" onclick="openGmailDiagnostic()" disabled></button>
+        <div id="gmail-import-times" style="grid-column:2;grid-row:1;font-size:var(--gmail-time-size,12px);color:var(--text2);line-height:1.6;white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums;"></div>
         <button type="button" id="gmail-import-check" onclick="checkGmailNow()" disabled hidden style="grid-column:1;grid-row:2;justify-self:center;font-family:inherit;font-size:11px;line-height:1.2;padding:3px 12px;border-radius:6px;border:1px solid var(--border);background:var(--bg2);color:var(--text2);cursor:pointer;" title="Vérifier Gmail maintenant">Check</button>
       </div>
-      <button onclick="openGen2Fresh();" style="grid-column:3;grid-row:1;justify-self:end;font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Importer</button>
+      <button onclick="openGen2Fresh();" style="grid-column:3;grid-row:1;justify-self:end;font-size:var(--gmail-import-size,12px);padding:5px var(--gmail-import-padding,11px);border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:var(--green);font-family:inherit;white-space:nowrap;line-height:1;display:inline-flex;align-items:center;cursor:pointer">🗂 Importer</button>
       <p class="section-sub" id="tournoi-sub" style="grid-column:1;grid-row:2;margin:0;">Chargement...</p>
     </div>
     <div class="options-list" id="tournoi-list"></div>
@@ -3572,6 +3581,7 @@ function setGmailDiagnostic(snapshot){
   gmailDiagnosticSnapshot=snapshot;
   const status=document.getElementById('gmail-import-status');
   status.textContent=snapshot?.label||'';
+  status.style.whiteSpace=['En attente','En traitement','Vérification…'].includes(status.textContent)?'nowrap':'normal';
   status.style.color=snapshot?.color||'var(--text2)';
   status.disabled=snapshot?.color!=='#f87171';
   status.style.cursor=status.disabled?'default':'pointer';
@@ -3634,7 +3644,7 @@ function stopGmailMonitor(){
 }
 function startGmailMonitor(){
   if(gmailMonitorTimer!==null||!gmailMonitorOnScreen())return;
-  gmailCountdownTimer=setInterval(()=>{renderGmailCountdown();renderGmailDiagnostic(false);},1000);
+  gmailCountdownTimer=setInterval(()=>{renderGmailCountdown();renderGmailDiagnostic(false);gmailCheckRefreshTick();},1000);
   gmailMonitorTimer=setInterval(()=>{
     if(!gmailMonitorOnScreen()){stopGmailMonitor();return;}
     if(!document.hidden)void refreshGmailImport();
@@ -3662,7 +3672,16 @@ document.addEventListener('visibilitychange',()=>{
   }
 });
 syncGmailMonitorScreen();
-let gmailCheckBusy=false,gmailCheckPending=null,gmailCheckReady=false,gmailCheckOwner=null;
+let gmailCheckBusy=false,gmailCheckPending=null,gmailCheckReady=false,gmailCheckOwner=null,gmailCheckPollAt=0;
+function gmailCheckRefreshTick(now=Date.now()){
+  if(!gmailCheckPending||!gmailMonitorActive()||gmailMonitorBusy||gmailSettingsBusy||now-gmailCheckPollAt<3000)return;
+  gmailCheckPollAt=now;
+  void refreshGmailImport();
+}
+function showGmailCheckPending(){
+  const status=document.getElementById('gmail-import-status');
+  status.textContent='Vérification…';status.style.whiteSpace='nowrap';status.style.color='#fbbf24';status.disabled=true;status.style.cursor='default';status.style.textDecoration='none';status.title='Demande de vérification transmise à GitHub';
+}
 function gmailCheckState(enabled,monitor,pending,now=Date.now()){
   const ready=enabled&&monitor?.manualCheckReady===true;
   const completed=!!pending&&Number(monitor?.startedAt)>=pending;
@@ -3681,12 +3700,13 @@ function renderGmailCheck(enabled,monitor){
   button.textContent=gmailCheckBusy||state.pending?'Check…':'Check';
   button.style.opacity=button.disabled?'0.5':'1';
   button.style.cursor=button.disabled?'default':'pointer';
+  if(state.ready&&(gmailCheckBusy||state.pending))showGmailCheckPending();
   button.title=state.expired?'Aucune vérification confirmée : réessayer':state.pending?'Demande envoyée, vérification en attente':'Vérifier Gmail maintenant';
 }
 async function checkGmailNow(){
   if(!hasValidGhToken()||!gmailCheckReady||gmailCheckBusy||gmailCheckPending||gmailSettingsBusy||gmailDiagnosticSnapshot?.label==='En traitement')return;
   const token=getToken(),button=document.getElementById('gmail-import-check');
-  gmailCheckBusy=true;button.disabled=true;button.textContent='Check…';button.style.opacity='0.5';
+  gmailCheckBusy=true;button.disabled=true;button.textContent='Check…';button.style.opacity='0.5';showGmailCheckPending();
   try{
     const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
     if(!hasValidGhToken()||getToken()!==token)return;
@@ -3695,13 +3715,13 @@ async function checkGmailNow(){
     const result=await ghUpload('gmail-import/check.json',JSON.stringify({requestedAt,nonce:crypto.randomUUID()}));
     if(!hasValidGhToken()||getToken()!==token)return;
     if(!result.ok)throw new Error(result.msg);
-    gmailCheckPending=requestedAt;
+    gmailCheckPending=requestedAt;gmailCheckPollAt=0;
     button.title='Demande envoyée, vérification en attente';
   }catch(e){if(hasValidGhToken()&&getToken()===token){alert('Vérification Gmail : '+e.message);}}
   finally{
     if(getToken()===token){
       gmailCheckBusy=false;
-      if(!gmailCheckPending){button.disabled=false;button.textContent='Check';button.style.opacity='1';}
+      if(!gmailCheckPending){button.disabled=false;button.textContent='Check';button.style.opacity='1';setGmailDiagnostic(gmailDiagnosticSnapshot);}
       void refreshGmailImport();
     }
   }
