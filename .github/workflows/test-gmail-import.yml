@@ -21,3 +21,4 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_gmail_import.py' -v
       - run: node tests/notes-regression.cjs
       - run: node tests/gmail-notifications.cjs
+      - run: node tests/gmail-monitor.cjs
