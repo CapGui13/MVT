@@ -1,7 +1,7 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
 from convert_deals import read_dup,read_pbn,valid_deal,enrich
-from process_inbox import group_entries,process
+from process_inbox import group_entries,process,has_session_date
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
 PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
 def dup():
@@ -40,6 +40,35 @@ class Test(unittest.TestCase):
             self.assertNotIn("notification",state["b:0"])
             process(root)
             self.assertEqual(json.loads((inbox.parent/"state.json").read_text())["entries"],state)
+    def test_comps_only(self):
+        for name in ("RDF20261209#1.dup","RDF20260602A.DUP","tour-2024-02-29.pbn","2026_12_03.dup"):
+            self.assertTrue(has_session_date(name),name)
+        for name in ("FCSMP2S1.dup","seniormixte2.pbn","20260230.dup","1202612093.pbn"):
+            self.assertFalse(has_session_date(name),name)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            config=inbox.parent/"config.json"
+            settings={"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","compsOnly":True}
+            config.write_text(json.dumps(settings))
+            content=base64.b64encode(dup()).decode()
+            files=[{"name":"RDF20261209#1.dup","filtered":True},
+                   {"name":"RDF20260602A.DUP","data":content},
+                   {"name":"FCSMP2S1.dup","data":content}]
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":files}))
+            process(root)
+            state=json.loads((inbox.parent/"state.json").read_text())["entries"]
+            self.assertEqual([state["a:"+str(i)]["status"] for i in range(3)],["filtered","filtered","published"])
+            self.assertNotIn("notification",state["a:0"])
+            self.assertNotIn("notification",state["a:1"])
+            self.assertEqual(len(list(root.glob("*.pbn"))),1)
+            settings["compsOnly"]=False
+            config.write_text(json.dumps(settings))
+            (inbox/"b.json").write_text(json.dumps({"received":1767226201000,"files":[{"name":"RDF20261209#1.dup","data":content}]}))
+            process(root)
+            state=json.loads((inbox.parent/"state.json").read_text())["entries"]
+            self.assertEqual([state[k]["status"] for k in ("a:0","a:1","b:0")],["filtered","filtered","published"])
+            self.assertEqual(len(list(root.glob("*.pbn"))),2)
     def test_window(self):
         entries=[dict(name=n,key=str(i),received=t) for i,(n,t) in enumerate([
             ("FCSMP2S1.DUP",0),("fcsmp2s1.pbn",9*60000),("FCSMP2S1.dup",11*60000),("FCSMP2S2.dup",9*60000)])]
