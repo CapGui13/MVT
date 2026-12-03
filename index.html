@@ -1084,9 +1084,11 @@ async function ghReadFileBytes(path,ref='main'){
   const {owner,repo}=getGhContext();
   const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath(path)}?ref=${encodeURIComponent(ref)}&t=${Date.now()}`;
   const res=await fetch(url,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}});
+  if((localStorage.getItem('gh_token')||'').trim()!==token||!hasValidGhToken())throw new Error('Accès arbitre modifié.');
   if(res.status===401){ markGhTokenBad(); throw new Error('Token GitHub invalide.'); }
   if(!res.ok) throw new Error(`GitHub : erreur ${res.status}`);
   const data=await res.json();
+  if((localStorage.getItem('gh_token')||'').trim()!==token||!hasValidGhToken())throw new Error('Accès arbitre modifié.');
   if(!data || !data.content) throw new Error('Contenu GitHub indisponible.');
   const bin=atob(String(data.content).replace(/\n/g,''));
   return Uint8Array.from(bin,c=>c.charCodeAt(0));
@@ -1201,7 +1203,6 @@ async function setAndValidateGhToken(raw){
   syncHomeToAccess();
   const ok=await validateStoredGhToken();
   if(ok){
-    _initRunning=false;
     await initTournoi();
   }
   return ok;
@@ -1862,11 +1863,8 @@ function reset(){
   window._donnesFichier=null;
   window._nbPairesConfig=null;
   window._nbPairesHowell=null;
-  try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
   const btn=document.getElementById('btn-charger-donnes');
   if(btn) btn.style.display=hasValidGhToken()?'':'none';
-  document.getElementById('tournoi-sub').textContent='Chargement...';
-  document.getElementById('tournoi-list').innerHTML='';
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
   document.getElementById('s-tournoi').classList.add('active');
@@ -1899,7 +1897,6 @@ function loadState(){
 
 function clearResume(){
   localStorage.removeItem('bridge_state');
-  try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
   document.getElementById('s-tournoi-resume').style.display='none';
 }
 
@@ -3803,7 +3800,6 @@ async function saveModalToken(){
   } else if(hasGhToken() && !hasValidGhToken()){
     await validateStoredGhToken();
     if(hasValidGhToken()){
-      _initRunning=false;
       await initTournoi();
     }
   }
