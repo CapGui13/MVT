@@ -39,6 +39,7 @@ function pollMvt(){
     const start=Math.max(activated,previous-WINDOW_MS);
     const now=Date.now();
     const query='-in:spam -in:trash has:attachment {filename:dup filename:pbn} subject:"Contrôle fichier" after:'+Math.floor(start/1000);
+    const messages=[];
     let next;
     do{
       const page=Gmail.Users.Messages.list('me',{q:query,maxResults:100,pageToken:next});
@@ -48,6 +49,13 @@ function pollMvt(){
         const msg=Gmail.Users.Messages.get('me',item.id,{format:'full'});
         const received=Number(msg.internalDate);
         if(!Number.isFinite(received)||received<start||received>now)continue;
+        messages.push({item,msg,received,path});
+      }
+      next=page.nextPageToken;
+    }while(next);
+    // Les fenêtres de doublons doivent être ancrées sur le premier mail reçu.
+    messages.sort((a,b)=>a.received-b.received||a.item.id.localeCompare(b.item.id));
+    for(const {item,msg,received,path} of messages){
         const parts=[];listParts(msg.payload,parts);
         const files=[];
         for(const p of parts){
@@ -67,9 +75,7 @@ function pollMvt(){
         const payload=JSON.stringify({id:item.id,received,files});
         if(payload.length>950000)throw new Error('Message trop volumineux pour la file privée');
         github(path,'put',{message:'MVT : message entrant '+item.id,branch:'main',content:Utilities.base64Encode(Utilities.newBlob(payload).getBytes())});
-      }
-      next=page.nextPageToken;
-    }while(next);
+    }
     props.setProperty('MVT_CURSOR',String(now));
   }finally{lock.releaseLock();}
 }
