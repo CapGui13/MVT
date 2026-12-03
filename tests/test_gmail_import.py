@@ -1,0 +1,41 @@
+import base64, json, pathlib, tempfile, unittest, sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
+from convert_deals import read_dup,read_pbn,valid_deal,enrich
+from process_inbox import group_entries,process
+DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
+PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
+def dup():
+    return b"".join(f"{n:02}".encode() for n in range(1,40))+b" "*68+b" "*10
+class Test(unittest.TestCase):
+    def test_formats(self):
+        self.assertEqual(read_pbn(PBN),read_dup(dup()))
+        with self.assertRaises(ValueError):read_dup(dup()[:-1])
+        with self.assertRaises(ValueError):valid_deal(DEAL.replace("AKQJT98765432...","AKQJT9876543A..."))
+    def test_window(self):
+        entries=[dict(name=n,key=str(i),received=t) for i,(n,t) in enumerate([
+            ("FCSMP2S1.DUP",0),("fcsmp2s1.pbn",9*60000),("FCSMP2S1.dup",11*60000),("FCSMP2S2.dup",9*60000)])]
+        self.assertEqual([len(g) for g in group_entries(entries)],[2,1,1])
+    def test_real_dds_and_publication(self):
+        pbn=enrich(read_pbn(PBN))
+        self.assertIn('[ParContract "',pbn)
+        self.assertIn('N S 13',pbn)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            config=inbox.parent/"config.json"
+            config.write_text(json.dumps({"enabled":False,"activatedAt":"2026-01-01T00:00:00Z"}))
+            first=1767225600000
+            for key,received,name,data in [
+                ("a",first,"FCSMP2S1.dup",b"bad"),("b",first+1000,"FCSMP2S1.pbn",PBN),
+                ("c",first+600000,"FCSMP2S1.dup",dup()),("d",first+600001,"FCSMP2S1.pbn",PBN)]:
+                (inbox/(key+".json")).write_text(json.dumps({"received":received,"files":[{"name":name,"data":base64.b64encode(data).decode()}]}))
+            process(root);self.assertEqual(list(root.glob("*.pbn")),[])
+            config.write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            process(root)
+            self.assertEqual(len(list(root.glob("*.pbn"))),2)
+            self.assertTrue((root/"donnes-nom-FCSMP2S1.json").exists())
+            self.assertIn("1",json.loads((root/"donnes-nom-FCSMP2S1.json").read_text()))
+            state=json.loads((inbox.parent/"state.json").read_text())["entries"]
+            self.assertEqual([state[k+":0"]["status"] for k in "abcd"],["duplicate","published","duplicate","published"])
+            process(root);self.assertEqual(len(list(root.glob("*.pbn"))),2)
+if __name__=="__main__":unittest.main()
