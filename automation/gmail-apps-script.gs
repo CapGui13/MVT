@@ -30,7 +30,7 @@ function gmailJson(path){
 }
 function listParts(part, out){
   if(!part)return;
-  if(part.filename && /\.(dup|pbn)$/i.test(part.filename))out.push(part);
+  if(part.filename && /\.(dup|pbn|dlm)$/i.test(part.filename))out.push(part);
   (part.parts||[]).forEach(p=>listParts(p,out));
 }
 // Une notification n'est produite qu'après le commit du registre de publication.
@@ -55,7 +55,7 @@ function noticeMessage(record,marker){
     return {subject:'Import réussi - '+name,body:[
       'Le fichier a été importé avec succès.',
       'Fichier reçu : '+name,
-      'Séance : '+(n.date||name.replace(/\.(dup|pbn)$/i,'')),
+      'Séance : '+(n.date||name.replace(/\.(dup|pbn|dlm)$/i,'')),
       'Donnes importées : '+count,
       'PAR calculés : '+pars,
       'Publication PBN et JSON : réussie',
@@ -128,7 +128,7 @@ function notifyMvt(config){
 }
 // Même reconnaissance de date que sessionIdentity dans MVT.
 function hasSessionDate(name){
-  const stem=String(name).replace(/\.(pbn|dup|json)$/i,'');
+  const stem=String(name).replace(/\.(pbn|dup|dlm|json)$/i,'');
   for(const m of stem.matchAll(/(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)/g)){
     const dt=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
     if(+m[1]>=1900&&+m[1]<=2199&&dt.getUTCFullYear()===+m[1]&&dt.getUTCMonth()===+m[2]-1&&dt.getUTCDate()===+m[3])return true;
@@ -168,7 +168,7 @@ function pollMvt(){
     const previous=Number(props.getProperty('MVT_CURSOR')||0);
     const start=Math.max(activated,previous-WINDOW_MS);
     const now=Date.now();
-    const query='-in:spam -in:trash has:attachment {filename:dup filename:pbn} subject:"Contrôle fichier" after:'+Math.floor(start/1000);
+    const query='-in:spam -in:trash has:attachment {filename:dup filename:pbn filename:dlm} after:'+Math.floor(start/1000);
     const messages=[];
     let next;
     do{
