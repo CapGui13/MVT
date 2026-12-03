@@ -3534,7 +3534,7 @@ async function refreshGmailImport(){
     if(!input.checked){status.textContent='Désactivé';status.style.color='var(--text2)';}
     else if(!monitor){status.textContent='Initialisation';status.style.color='#fbbf24';}
     else if(monitor.status==='error'||age>12*60000){status.textContent=monitor.status==='error'?'Erreur Gmail':'Vérification en retard';status.style.color='#f87171';}
-    else if(pending.length){status.textContent='Import en cours';status.style.color='#fbbf24';}
+    else if(pending.length){status.textContent='En traitement';status.style.color='#fbbf24';}
     else if(monitor.status==='interrupted'){status.textContent='En attente';status.style.color='#fbbf24';}
     else if(monitor.notificationError){status.textContent='Erreur de confirmation';status.style.color='#f87171';}
     else{status.textContent='En attente';status.style.color='#4ade80';}
