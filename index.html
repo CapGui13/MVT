@@ -3475,7 +3475,7 @@ buildTable();
 
 // ── Gestion des fichiers ──
 const GMAIL_IMPORT_CONFIG='gmail-import/config.json';
-let gmailMonitorTimer=null,gmailMonitorBusy=false,gmailSettingsBusy=false,gmailMonitorEpoch=0;
+let gmailMonitorTimer=null,gmailCountdownTimer=null,gmailNextCheck=null,gmailCountdownEnabled=false,gmailMonitorBusy=false,gmailSettingsBusy=false,gmailMonitorEpoch=0;
 function gmailMonitorActive(){return hasValidGhToken()&&document.getElementById('s-delete').classList.contains('active')&&!document.hidden;}
 function gmailMonitorRows(state,monitor,receipts){
   const merged=new Map();
@@ -3490,8 +3490,21 @@ function gmailMonitorRows(state,monitor,receipts){
   }
   return [...merged.values()].sort((a,b)=>(b.received||0)-(a.received||0));
 }
-function gmailMonitorTime(ms){
-  return ms?new Date(ms).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'—';
+function gmailMonitorTime(ms,now=Date.now()){
+  if(!Number.isFinite(ms))return '—';
+  const seconds=Math.max(0,Math.ceil((ms-now)/1000));
+  return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
+}
+function renderGmailCountdown(){
+  if(!gmailMonitorActive())return;
+  const times=document.getElementById('gmail-import-times');
+  times.textContent=gmailCountdownEnabled?'Prochaine vérif : '+gmailMonitorTime(gmailNextCheck):'';
+}
+function setGmailCountdown(enabled,monitor){
+  gmailCountdownEnabled=enabled;
+  const started=monitor?.startedAt||monitor?.checkedAt;
+  gmailNextCheck=enabled&&Number.isFinite(started)?started+5*60000:null;
+  renderGmailCountdown();
 }
 async function gmailOptional(path,ref='main'){
   try{return await ghReadJsonFile(path,ref);}
@@ -3499,9 +3512,12 @@ async function gmailOptional(path,ref='main'){
 }
 function stopGmailMonitor(){
   clearInterval(gmailMonitorTimer);gmailMonitorTimer=null;gmailMonitorEpoch++;
+  clearInterval(gmailCountdownTimer);gmailCountdownTimer=null;gmailNextCheck=null;gmailCountdownEnabled=false;
+  document.getElementById('gmail-import-times').textContent='';
 }
 function startGmailMonitor(){
   if(gmailMonitorTimer!==null)return;
+  gmailCountdownTimer=setInterval(renderGmailCountdown,1000);
   gmailMonitorTimer=setInterval(()=>{
     if(!hasValidGhToken()||!document.getElementById('s-delete').classList.contains('active')){stopGmailMonitor();return;}
     if(!document.hidden)void refreshGmailImport();
@@ -3520,7 +3536,7 @@ async function refreshGmailImport(){
   try{
     const config=await gmailOptional(GMAIL_IMPORT_CONFIG);
     if(!valid())return;
-    if(!config){input.disabled=true;comps.disabled=true;status.textContent='Automatisation non installée.';return;}
+    if(!config){input.disabled=true;comps.disabled=true;status.textContent='Automatisation non installée.';setGmailCountdown(false,null);return;}
     input.checked=config.enabled===true;input.disabled=false;
     comps.checked=config.compsOnly===true;comps.disabled=!input.checked;
     const [monitor,state]=await Promise.all([
@@ -3538,9 +3554,8 @@ async function refreshGmailImport(){
     else if(monitor.status==='interrupted'){status.textContent='En attente';status.style.color='#fbbf24';}
     else if(monitor.notificationError){status.textContent='Erreur de confirmation';status.style.color='#f87171';}
     else{status.textContent='En attente';status.style.color='#4ade80';}
-    const next=monitor&&(monitor.startedAt||monitor.checkedAt)?(monitor.startedAt||monitor.checkedAt)+5*60000:null;
-    times.textContent=input.checked?'Prochaine vérif : '+gmailMonitorTime(next):'';
-  }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';times.textContent='';}}
+    setGmailCountdown(input.checked,monitor);
+  }catch(e){if(valid()){status.textContent='État indisponible : '+e.message;status.style.color='#fbbf24';setGmailCountdown(false,null);}}
   finally{gmailMonitorBusy=false;}
 }
 async function saveGmailSettings(change){
