@@ -666,7 +666,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div class="stats-row">
       <div class="stat" onclick="document.getElementById('pbn-input').click()" style="cursor:pointer;border-color:#166534;background:#052e16;">
         <div class="stat-num" style="font-size:16px;color:#4ade80;">↑</div>
-        <div class="stat-label" style="color:#4ade80;">Import PBN</div>
+        <div class="stat-label" style="color:#4ade80;">Import FICHIER</div>
       </div>
       <div class="stat" onclick="goTo('s-gen');genRenderTokenStatus();" style="cursor:pointer;">
         <div class="stat-num" style="font-size:14px;">🗂</div>
@@ -677,7 +677,8 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
         <div class="stat-label" style="color:#f87171;">Effacer</div>
       </div>
     </div>
-    <input type="file" id="pbn-input" accept=".pbn,.PBN" style="display:none" onchange="importPBN(this)"/>
+    <input type="file" id="pbn-input" accept=".pbn,.PBN,.dup,.DUP,.dlm,.DLM" style="display:none" onchange="importPBN(this)"/>
+    <div id="manual-import-progress" role="status" aria-live="polite" style="color:var(--text2);font-size:12px;margin-bottom:8px;" hidden></div>
     <div class="table-wrap">
       <table id="main-table">
         <thead><tr>
@@ -2416,10 +2417,13 @@ let pbnBytes = null; // octets originaux du PBN, conservés pour un upload fidè
 let pbnSelectedName = '';
 let pbnImportPromise = null;
 let pbnImportPending = false;
+let pbnImportGeneration = 0;
 let pbnImportError = '';
 let publishRunning = false;
 
 function resetLocalPbn(){
+  pbnImportGeneration++;
+  setManualImportProgress('');
   sessionBoardCount = 36;
   pbnFile = null;
   pbnBytes = null;
@@ -2654,46 +2658,100 @@ function buildTable() {
   });
 }
 
-// ─── Import PBN ───────────────────────────────────────────────
+// ─── Import fichier (PBN / DUP / DLM) ────────────────────────────
+function setManualImportProgress(message){
+  const el=document.getElementById('manual-import-progress');
+  if(el){el.textContent=message;el.hidden=!message;}
+}
+function hasCompletePbnAnalysis(text){
+  // Conserver les PBN déjà calculés, octet pour octet, comme auparavant.
+  // Une donne sans PAR ou sans table complète doit passer par le DDS commun.
+  const blocks=[...text.matchAll(/\[Board\s+"(\d+)"\]([\s\S]*?)(?=\[Board\s+"|$)/gi)];
+  if(!blocks.length || new Set(blocks.map(m=>Number(m[1]))).size!==blocks.length)return false;
+  return blocks.every(m=>{
+    if(Number(m[1])<1||Number(m[1])>MAX_SESSION_BOARDS)return false;
+    const block=m[2];
+    if(!/\[Deal\s+"[^"]+"\]/i.test(block)||!/\[ParContract\s+"[^"]+"\]/i.test(block))return false;
+    const table=block.match(/\[OptimumResultTable[^\]]*\]\s*([\s\S]*?)(?=\[|$)/i);
+    if(!table)return false;
+    const rows=new Set();
+    for(const line of table[1].trim().split(/\r?\n/)){
+      const row=line.trim().match(/^([NESW])\s+(NT|S|H|D|C)\s+(\d{1,2})$/i);
+      if(row&&Number(row[3])<=13)rows.add(row[1].toUpperCase()+':'+row[2].toUpperCase());
+    }
+    return rows.size===20;
+  });
+}
+async function calculateManualPbn(name,bytes,stillCurrent){
+  if(!hasValidGhToken())throw new Error('Accès arbitre requis.');
+  if(!bytes.length||bytes.length>512*1024)throw new Error('Fichier vide ou supérieur à 512 Ko.');
+  const id=crypto.randomUUID();
+  const request='manual-import/requests/'+id+'.json';
+  const result='manual-import/results/'+id+'.json';
+  const token=getToken();
+  const valid=()=>stillCurrent()&&getToken()===token&&hasValidGhToken();
+  setManualImportProgress('Envoi privé du fichier…');
+  const sent=await ghUpload(request,JSON.stringify({name,data:bytesToBase64(bytes)}));
+  if(!valid())throw new Error('Import annulé.');
+  if(!sent.ok)throw new Error(sent.msg||'Envoi impossible.');
+  const started=Date.now();
+  while(Date.now()-started<12*60*1000){
+    if(!valid())throw new Error('Import annulé.');
+    const elapsed=Math.floor((Date.now()-started)/1000);
+    setManualImportProgress('Calcul double mort et PAR en cours… '+Math.floor(elapsed/60)+':'+String(elapsed%60).padStart(2,'0'));
+    let response;
+    try{response=await ghReadJsonFile(result);}
+    catch(e){if(!/erreur 404\b/.test(e.message))throw e;}
+    if(!valid())throw new Error('Import annulé.');
+    if(response){
+      if(response.ok!==true)throw new Error(response.error||'Calcul impossible.');
+      if(response.name!==name||typeof response.pbn!=='string'||!Number.isInteger(response.count)||response.count<1||response.count>MAX_SESSION_BOARDS)throw new Error('Résultat de calcul invalide.');
+      if(!hasCompletePbnAnalysis(response.pbn)||parsePBN(response.pbn).count!==response.count)throw new Error('Résultat DDS incomplet.');
+      return new TextEncoder().encode(response.pbn);
+    }
+    await new Promise(resolve=>setTimeout(resolve,3000));
+  }
+  throw new Error('Calcul non confirmé. Réessaie l’import.');
+}
 function importPBN(input) {
   const file = input.files[0];
   if (!file) return;
+  if(pbnImportPending||publishRunning){input.value='';toast('Traitement déjà en cours…');return;}
+  if(!/\.(pbn|dup|dlm)$/i.test(file.name)){input.value='';toast('Format non pris en charge');return;}
 
-  // Marquer le PBN comme attendu immédiatement : un clic très rapide sur
-  // « Publier » attendra cette lecture au lieu de publier le JSON seul.
+  // Publier doit attendre la lecture et, si nécessaire, le calcul DDS.
+  const generation=++pbnImportGeneration;
+  const stillCurrent=()=>generation===pbnImportGeneration;
   pbnSelectedName = file.name;
   pbnFile = null;
   pbnBytes = null;
   pbnImportError = '';
   pbnImportPending = true;
+  setManualImportProgress('Lecture du fichier…');
 
   pbnImportPromise = (async () => {
     try {
-      const buffer = await file.arrayBuffer();
-      pbnBytes = new Uint8Array(buffer);
-
-      // Le PBN est historiquement lu en latin-1 dans MVT. On garde les octets
-      // originaux séparément afin que l'upload soit strictement identique au fichier.
-      let text;
-      try {
-        text = new TextDecoder('iso-8859-1').decode(pbnBytes);
-      } catch(e) {
-        // Secours pour les navigateurs anciens.
-        let bin = '';
-        for(let i=0;i<pbnBytes.length;i++) bin += String.fromCharCode(pbnBytes[i]);
-        text = bin;
+      let bytes = new Uint8Array(await file.arrayBuffer());
+      if(!stillCurrent())return false;
+      if(!bytes.length||bytes.length>512*1024)throw new Error('Fichier vide ou supérieur à 512 Ko.');
+      // Le PBN historique est lu en latin-1 ; ses octets restent inchangés
+      // lorsqu'il contient déjà toutes les analyses.
+      let text=new TextDecoder('iso-8859-1').decode(bytes);
+      if(!/\.pbn$/i.test(file.name)||!hasCompletePbnAnalysis(text)){
+        bytes=await calculateManualPbn(file.name,bytes,stillCurrent);
+        text=new TextDecoder('utf-8').decode(bytes);
       }
-      pbnFile = text;
-      window._donnesFichier = null; // priorité au PBN local fraîchement importé
-
+      if(!stillCurrent())return false;
       const imported = parsePBN(text);
-      if (imported.count === 0) {
-        pbnImportError = 'Aucun par trouvé dans ce fichier';
-        toast(pbnImportError);
-        return false;
-      }
-
+      if (imported.count === 0) throw new Error('Aucune donne trouvée dans ce fichier');
       if(Object.keys(imported.data).some(k=>Number(k)<1||Number(k)>MAX_SESSION_BOARDS)) throw new Error('Numéro de donne hors capacité (1 à 40)');
+      pbnBytes=bytes;
+      pbnFile=text;
+      window._donnesFichier = null;
+      const identity=sessionIdentity(file.name);
+      // Ne pas mélanger deux séances différentes ; conserver les saisies si
+      // l'on recharge le même fichier dans la séance courante.
+      if(sessionBase&&identity.base!==sessionBase){donnes={};sessionBoardCount=36;}
       sessionBoardCount = Math.max(sessionBoardCount,sessionBoardLimit(imported.data));
       let filled = 0;
       for (const [num, d] of Object.entries(imported.data)) {
@@ -2708,7 +2766,6 @@ function importPBN(input) {
         if (n <= 36 && !donnes[n].ns && !donnes[n].eo && !donnes[n].noteNs && !donnes[n].noteEo) delete donnes[n];
       }
 
-      const identity=sessionIdentity(file.name);
       sessionBase=identity.base;
       sessionSourceDate=identity.date;
       if(identity.date) setGameDate(identity.date);
@@ -2719,14 +2776,18 @@ function importPBN(input) {
       toast('✓ ' + filled + ' par(s) importé(s) depuis ' + file.name);
       return true;
     } catch(e) {
+      if(!stillCurrent())return false;
       pbnFile = null;
       pbnBytes = null;
-      pbnImportError = e && e.message ? e.message : 'Lecture du PBN impossible';
-      toast('✕ PBN : ' + pbnImportError);
+      pbnImportError = e && e.message ? e.message : 'Lecture du fichier impossible';
+      toast('✕ Import : ' + pbnImportError);
       return false;
     } finally {
-      pbnImportPending = false;
-      input.value = '';
+      if(stillCurrent()){
+        pbnImportPending = false;
+        input.value = '';
+        setManualImportProgress('');
+      }
     }
   })();
 }
@@ -3442,10 +3503,11 @@ async function publish(){
     // Si un PBN vient d'être choisi, attendre explicitement la fin de sa lecture.
     // C'est le garde-fou principal contre le couple JSON présent / PBN absent.
     if(pbnImportPromise){
-      if(pbnImportPending) toast('⏳ Lecture du PBN…');
-      const importedOk=await pbnImportPromise;
-      if(!importedOk || !pbnFile || !pbnBytes || !pbnBytes.length){
-        toast('✕ PBN non prêt : publication annulée');
+      if(pbnImportPending) toast('⏳ Import et calcul des PAR…');
+      const pending=pbnImportPromise;
+      const importedOk=await pending;
+      if(pending!==pbnImportPromise||!importedOk || !pbnFile || !pbnBytes || !pbnBytes.length){
+        toast('✕ Import non prêt : publication annulée');
         return;
       }
     }
@@ -3456,7 +3518,7 @@ async function publish(){
     // Si un fichier a été sélectionné dans cette séance, il est obligatoire :
     // on ne retombe jamais silencieusement sur une publication JSON seule.
     if(pbnSelectedName && (!pbnFile || !pbnBytes || !pbnBytes.length)){
-      toast('✕ PBN sélectionné mais non chargé : publication annulée');
+      toast('✕ Fichier sélectionné mais non chargé : publication annulée');
       return;
     }
 
