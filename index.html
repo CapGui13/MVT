@@ -666,7 +666,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div class="stats-row">
       <div class="stat" onclick="document.getElementById('pbn-input').click()" style="cursor:pointer;border-color:#166534;background:#052e16;">
         <div class="stat-num" style="font-size:16px;color:#4ade80;">↑</div>
-        <div class="stat-label" style="color:#4ade80;">Import FICHIER</div>
+        <div class="stat-label" style="color:#4ade80;">IMPORT FICHIER</div>
       </div>
       <div class="stat" onclick="goTo('s-gen');genRenderTokenStatus();" style="cursor:pointer;">
         <div class="stat-num" style="font-size:14px;">🗂</div>
@@ -2671,7 +2671,21 @@ function hasCompletePbnAnalysis(text){
   return blocks.every(m=>{
     if(Number(m[1])<1||Number(m[1])>MAX_SESSION_BOARDS)return false;
     const block=m[2];
-    if(!/\[Deal\s+"[^"]+"\]/i.test(block)||!/\[ParContract\s+"[^"]+"\]/i.test(block))return false;
+    const deal=block.match(/\[Deal\s+"([NESW]):\s*([^"]+)"\]/);
+    if(!deal||!/\[ParContract\s+"[^"]+"\]/.test(block))return false;
+    const hands=deal[2].trim().split(/\s+/);
+    const cards=new Set();
+    if(hands.length!==4)return false;
+    for(const hand of hands){
+      const suits=hand.split('.').map(x=>x==='-'?'':x);
+      if(suits.length!==4||suits.join('').length!==13)return false;
+      for(let suit=0;suit<4;suit++)for(const rank of suits[suit]){
+        const card=suit+rank;
+        if(!'AKQJT98765432'.includes(rank)||cards.has(card))return false;
+        cards.add(card);
+      }
+    }
+    if(cards.size!==52)return false;
     const table=block.match(/\[OptimumResultTable[^\]]*\]\s*([\s\S]*?)(?=\[|$)/i);
     if(!table)return false;
     const rows=new Set();
@@ -2719,6 +2733,8 @@ function importPBN(input) {
   if(pbnImportPending||publishRunning){input.value='';toast('Traitement déjà en cours…');return;}
   if(!/\.(pbn|dup|dlm)$/i.test(file.name)){input.value='';toast('Format non pris en charge');return;}
 
+  const identity=sessionIdentity(file.name);
+  if(sessionBase&&identity.base!==sessionBase&&Object.keys(donnes).length&&!confirm('Remplacer la séance actuellement ouverte par ce nouveau fichier ?')){input.value='';return;}
   // Publier doit attendre la lecture et, si nécessaire, le calcul DDS.
   const generation=++pbnImportGeneration;
   const stillCurrent=()=>generation===pbnImportGeneration;
@@ -2748,7 +2764,6 @@ function importPBN(input) {
       pbnBytes=bytes;
       pbnFile=text;
       window._donnesFichier = null;
-      const identity=sessionIdentity(file.name);
       // Ne pas mélanger deux séances différentes ; conserver les saisies si
       // l'on recharge le même fichier dans la séance courante.
       if(sessionBase&&identity.base!==sessionBase){donnes={};sessionBoardCount=36;}
@@ -2763,7 +2778,7 @@ function importPBN(input) {
         if (d.noteNs && !donnes[n].noteNs) { donnes[n].noteNs = d.noteNs; changed = true; }
         if (d.noteEo && !donnes[n].noteEo) { donnes[n].noteEo = d.noteEo; changed = true; }
         if (changed) filled++;
-        if (n <= 36 && !donnes[n].ns && !donnes[n].eo && !donnes[n].noteNs && !donnes[n].noteEo) delete donnes[n];
+        // Conserver aussi les donnes passées (PAR nul), comme l'import Gmail.
       }
 
       sessionBase=identity.base;
