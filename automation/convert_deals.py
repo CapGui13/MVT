@@ -55,7 +55,11 @@ def board(number, deal, dealer=None, vul=None):
         raise ValueError("Vulnérabilité invalide")
     return Board(number,valid_deal(deal),dealer,VULS[(number-1)%16] if vul is None else v[vul.upper()])
 
-def read_pbn(raw):
+class ResultsOnlyPBN(ValueError):
+    """Score export without any card distributions."""
+
+
+def read_pbn(raw, *, allow_score_exports=False):
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -64,13 +68,19 @@ def read_pbn(raw):
     text = re.sub(r"\{[^}]*\}", "", text, flags=re.S)
     text = re.sub(r"(?m)^\s*%[^\n]*", "", text)
     tags = re.findall(r'(?m)^\s*\[(Board|Deal|Dealer|Vulnerable)\s+"([^"]*)"\s*\]',text,re.I)
+    score_export = allow_score_exports and bool(re.search(r'(?im)^\s*\[(?:TotalScoreTable|ScoreTable)\s+"[^"\n]+"\s*\]', text))
+    skipped = 0
     out = []
     current = {}
     def flush():
+        nonlocal skipped
         if not current:
             return
         if not {"board","deal"} <= current.keys() or not current["board"].isdigit():
             raise ValueError("Donne PBN incomplète")
+        if score_export and not current["deal"]:
+            skipped += 1
+            return
         out.append(board(int(current["board"]),current["deal"],current.get("dealer"),current.get("vulnerable")))
     for name,value in tags:
         name=name.lower()
@@ -81,8 +91,10 @@ def read_pbn(raw):
             raise ValueError("Tag PBN répété")
         current[name]=value.strip()
     flush()
-    if len(re.findall(r'(?im)^\s*\[Deal\b',text)) != len(out):
+    if len(re.findall(r'(?im)^\s*\[Deal\b',text)) != len(out) + skipped:
         raise ValueError("Donne PBN non reconnue")
+    if skipped and not out:
+        raise ResultsOnlyPBN("PBN de résultats sans distribution")
     return validate_boards(out)
 
 def card_hand(codes):
@@ -187,10 +199,10 @@ def read_dlm(raw):
         out.append(board(number,"N:"+" ".join(card_hand(h) for h in hands)))
     return validate_boards(out)
 
-def read_boards(name, raw):
+def read_boards(name, raw, *, allow_score_exports=False):
     suffix=Path(name).suffix.lower()
     if suffix==".pbn":
-        return read_pbn(raw)
+        return read_pbn(raw, allow_score_exports=allow_score_exports)
     if suffix==".dup":
         return read_dup(raw)
     if suffix==".dlm":

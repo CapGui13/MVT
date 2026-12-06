@@ -1,7 +1,7 @@
 name: Tests import MVT
 on:
   push:
-    branches: ['feat/gmail-import-naming']
+    branches: ['main', 'feat/gmail-import-naming']
   pull_request:
 permissions:
   contents: read

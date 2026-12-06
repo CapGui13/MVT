@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from convert_deals import read_boards, enrich
+from convert_deals import read_boards, enrich, ResultsOnlyPBN
 
 WINDOW=10*60*1000
 HERE=Path(__file__).resolve().parent
@@ -85,7 +85,7 @@ def choose_base(root,base):
 
 def publish(root,entry):
     raw=base64.b64decode(entry["data"],validate=True)
-    boards=read_boards(entry["name"],raw)
+    boards=read_boards(entry["name"],raw,allow_score_exports=True)
     pbn=enrich(boards)
     result=subprocess.run(["node",str(HERE/"mvt-json.cjs")],
         input=json.dumps({"name":entry["name"],"pbn":pbn,"count":len(boards)}),
@@ -188,6 +188,10 @@ def process(root):
             for e in group:
                 try:
                     base,count,date=publish(root,e)
+                except ResultsOnlyPBN:
+                    records[e["key"]]={"status":"filtered","reason":"results-only-pbn","name":e["name"],"received":e["received"]}
+                    filtered+=1
+                    continue
                 except Exception as err:
                     # Pas de contenu de donne, nom ni pièce jointe dans les logs.
                     records[e["key"]]={"status":"failed","error":type(err).__name__,"errorDetail":failure_detail(err),"name":e["name"],"received":e["received"]}
@@ -199,11 +203,12 @@ def process(root):
                 break
         if existing is None:
             # Une seule alerte par groupe, après la fenêtre de dédoublonnage.
-            first=group[0]
-            records[first["key"]]["notification"]={"kind":"failed","name":first["name"],"notBefore":first["received"]+WINDOW}
+            first=next((e for e in group if records.get(e["key"],{}).get("status")=="failed"),None)
+            if first is not None:
+                records[first["key"]]["notification"]={"kind":"failed","name":first["name"],"notBefore":first["received"]+WINDOW}
         if existing is not None:
             for e in group:
-                if e["key"]!=existing["key"] and records.get(e["key"],{}).get("status")!="published":
+                if e["key"]!=existing["key"] and records.get(e["key"],{}).get("status") not in ("published","filtered"):
                     if records.get(e["key"],{}).get("status")!="duplicate":
                         duplicates+=1
                     records[e["key"]]={"status":"duplicate","of":existing["key"],"name":e["name"],"received":e["received"]}

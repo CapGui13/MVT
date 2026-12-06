@@ -1,6 +1,6 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
-from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich
+from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich,ResultsOnlyPBN
 from process_inbox import group_entries,process,has_session_date,failure_detail
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
 PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
@@ -96,6 +96,37 @@ class Test(unittest.TestCase):
             state=json.loads((inbox.parent/"state.json").read_text())["entries"]
             self.assertEqual([state[k]["status"] for k in ("a:0","a:1","b:0")],["filtered","filtered","published"])
             self.assertEqual(len(list(root.glob("*.pbn"))),2)
+    def test_score_exports(self):
+        empty=b'[Board "2"]\r\n[Deal ""]\r\n[ScoreTable "PairId_NS;PairId_EW;Score_NS"]\r\n1 2 420\r\n'
+        with self.assertRaises(ResultsOnlyPBN):
+            read_pbn(empty,allow_score_exports=True)
+        with self.assertRaises(ValueError):
+            read_pbn(empty)  # manual import stays strict
+        self.assertEqual(read_pbn(PBN+empty,allow_score_exports=True),read_pbn(PBN))
+        with self.assertRaises(ValueError):
+            read_pbn(empty.replace(b'[Deal ""]',b'[Deal "N:invalid"]'),allow_score_exports=True)
+        with self.assertRaises(ValueError):
+            read_pbn(b'[Board "1"]\n[Deal ""]\n',allow_score_exports=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            files=[("EMPTY.pbn",empty),("MIXED.pbn",PBN+empty),("SAME.pbn",empty),("SAME.dup",dup()),("BAD.pbn",empty),("BAD.dup",b"bad"),("INVALID.pbn",empty.replace(b'[Deal ""]',b'[Deal "N:invalid"]'))]
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":name,"data":base64.b64encode(raw).decode()} for name,raw in files]}))
+            process(root)
+            state_path=inbox.parent/"state.json"
+            state=json.loads(state_path.read_text())["entries"]
+            self.assertEqual([state["a:"+str(i)]["status"] for i in range(len(files))],["filtered","published","filtered","published","filtered","failed","failed"])
+            for i in (0,2,4):
+                self.assertNotIn("notification",state["a:"+str(i)])
+                self.assertEqual(state["a:"+str(i)]["reason"],"results-only-pbn")
+            self.assertEqual(state["a:1"]["notification"]["count"],1)
+            self.assertEqual(state["a:3"]["notification"]["count"],1)
+            self.assertEqual(state["a:5"]["notification"]["kind"],"failed")
+            self.assertEqual(state["a:6"]["notification"]["kind"],"failed")
+            self.assertEqual(len(list(root.glob("*.pbn"))),2)
+            process(root)
+            self.assertEqual(json.loads(state_path.read_text())["entries"],state)
     def test_window(self):
         entries=[dict(name=n,key=str(i),received=t) for i,(n,t) in enumerate([
             ("FCSMP2S1.DUP",0),("fcsmp2s1.pbn",9*60000),("FCSMP2S1.dup",11*60000),("FCSMP2S2.dup",9*60000)])]
