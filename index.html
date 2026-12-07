@@ -3184,9 +3184,26 @@ function toggleMobileNote(n,event){
   if(target) animateMobileNote(n,details,true);
   else validateMobileNote(n);
 }
-function onMobileNoteFocus(){
+// Au premier toucher, Safari peut replacer le curseur après focus.
+// On sélectionne donc aussi lors du clic initial, mais jamais lors d'un second clic.
+const mobileNoteFirstTouch=new WeakSet();
+function selectMobileNoteText(input){
+  input.select();
+  input.setSelectionRange(0,input.value.length);
+}
+function onMobileNotePointerDown(input){
+  if(document.activeElement!==input) mobileNoteFirstTouch.add(input);
+  else mobileNoteFirstTouch.delete(input);
+}
+function onMobileNoteFocus(input){
   // Le navigateur seul gère le champ et le clavier, sans scroll concurrent.
   cancelMobileNoteScroll();
+  selectMobileNoteText(input);
+}
+function onMobileNoteClick(input){
+  if(!mobileNoteFirstTouch.has(input)) return;
+  mobileNoteFirstTouch.delete(input);
+  if(document.activeElement===input) selectMobileNoteText(input);
 }
 function openMobileNote(n,event){
   event.stopPropagation();
@@ -3204,6 +3221,7 @@ function validateMobileNote(n){
 }
 // La coche native iOS masque le clavier en retirant le focus, sans événement Enter.
 function onMobileNoteBlur(n,event){
+  if(event.target) mobileNoteFirstTouch.delete(event.target);
   const row = document.getElementById('noterow-'+n);
   const details = row?.querySelector('details');
   if(!details || !details.open || (event.relatedTarget && details.contains(event.relatedTarget))) return;
@@ -3263,7 +3281,7 @@ function buildTable() {
     noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor" ontoggle="syncMobileNoteOpen(${i},this)">
       <summary onclick="toggleMobileNote(${i},event)"><span class="mobile-note-preview">${renderEditorNotes(d) || 'Fermer'}</span></summary>
       <div class="mobile-note-motion"><div class="mobile-note-fields">
-        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onfocus="onMobileNoteFocus()" onkeydown="onMobileNoteKeydown(${i},event)" onblur="onMobileNoteBlur(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
+        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onpointerdown="onMobileNotePointerDown(this)" onpointercancel="mobileNoteFirstTouch.delete(this)" onfocus="onMobileNoteFocus(this)" onclick="onMobileNoteClick(this)" onkeydown="onMobileNoteKeydown(${i},event)" onblur="onMobileNoteBlur(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
       </div></div>
     </details></td>`;
     tbody.appendChild(noteTr);
