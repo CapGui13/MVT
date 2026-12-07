@@ -315,7 +315,7 @@ console.log('MVT competition notes: independent fields and explicit empty notes 
 // Player view shows exactly the selected seat, including an explicit blank.
 const seatStart=html.indexOf('const SEAT_NAMES='),seatEnd=html.indexOf('function updateCompetitionSeatPicker',seatStart);
 const seatNoteStart=html.indexOf('function formatSeatNote('),seatNoteEnd=html.indexOf('function formatChipNote(',seatNoteStart);
-const seatApi=new Function(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(seatStart,seatEnd)+'\n'+html.slice(seatNoteStart,seatNoteEnd)+'\n'+html.slice(noteStart,html.indexOf('function renderNoteCombined',noteStart))+'\nreturn {seatForRound,formatSeatNote};')();
+const seatApi=new Function(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(seatStart,seatEnd)+'\n'+html.slice(seatNoteStart,seatNoteEnd)+'\n'+html.slice(noteStart,html.indexOf('function renderNoteCombined',noteStart))+'\nreturn {seatForRound,formatSeatNote,validHowellSeats};')();
 const seatRow={noteNs:'legacy NS',noteEo:'legacy EO',noteN:'only North',noteS:'',noteE:'only East',noteO:'only West'};
 assert.equal(seatApi.formatSeatNote(seatRow,'S'),'');
 assert.match(seatApi.formatSeatNote(seatRow,'N'),/only North/);
@@ -323,5 +323,15 @@ assert.ok(!seatApi.formatSeatNote(seatRow,'N').includes('only East'));
 assert.equal(seatApi.formatSeatNote(seatRow,''),'');
 assert.equal(seatApi.seatForRound({competition:true,seat:'O'},'EO',0),'O');
 assert.equal(seatApi.seatForRound({competition:true,seat:'O'},'NS',1),'');
-assert.equal(seatApi.seatForRound({competition:true,seat:'O',roundSeats:{1:'S'}},'NS',1),'S');
+for(const mode of ['classique','heredia']){
+  const cfg={competition:true,mode,seats:{NS:'S',EO:'O'},roundSeats:{1:'N'}};
+  assert.equal(seatApi.seatForRound(cfg,'NS',0),'S');
+  assert.equal(seatApi.seatForRound(cfg,'EO',1),'O');
+  assert.equal(seatApi.seatForRound(cfg,'NS',2),'S');
+  assert.equal(seatApi.seatForRound(cfg,null,3),'');
+  assert.equal(seatApi.seatForRound({competition:true,mode,seats:{NS:'N'}},'EO',0),'');
+}
+assert.equal(seatApi.validHowellSeats({NS:'N',EO:'O'}),true);
+assert.equal(seatApi.validHowellSeats({NS:'N'}),false);
+assert.equal(seatApi.validHowellSeats({NS:'O',EO:'N'}),false);
 console.log('MVT competition player: single seat filtering passed.');

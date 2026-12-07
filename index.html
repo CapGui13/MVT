@@ -497,6 +497,16 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div class="seg"><button type="button" class="seg-btn" id="btn-seat-first" onclick="setCompetitionSeat(0)"></button><button type="button" class="seg-btn" id="btn-seat-second" onclick="setCompetitionSeat(1)"></button></div>
     <p class="err err-inline" id="e-seat" style="visibility:hidden;display:block;min-height:16px">Choisissez votre siège</p>
   </div>
+  <div id="field-howell-seats" style="display:none">
+    <div class="field"><label>Votre siège en Nord / Sud</label><div class="seg">
+      <button type="button" class="seg-btn" id="howell-seat-N" onclick="setHowellSeat('NS','N')">Nord</button>
+      <button type="button" class="seg-btn" id="howell-seat-S" onclick="setHowellSeat('NS','S')">Sud</button>
+    </div></div>
+    <div class="field"><label>Votre siège en Est / Ouest</label><div class="seg">
+      <button type="button" class="seg-btn" id="howell-seat-E" onclick="setHowellSeat('EO','E')">Est</button>
+      <button type="button" class="seg-btn" id="howell-seat-O" onclick="setHowellSeat('EO','O')">Ouest</button>
+    </div><p class="err err-inline" id="e-howell-seats" style="visibility:hidden;display:block;min-height:16px">Choisissez vos deux sièges</p></div>
+  </div>
   <!-- Mitchell : table de départ -->
   <div class="field" id="field-table">
     <label>Votre table de départ</label>
@@ -584,6 +594,16 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
   <div class="field" id="round-seat-field" style="display:none">
     <label>Votre siège à ce tour</label>
     <div class="seg"><button type="button" class="seg-btn" id="round-seat-first" onclick="setRoundCompetitionSeat(0)"></button><button type="button" class="seg-btn" id="round-seat-second" onclick="setRoundCompetitionSeat(1)"></button></div>
+  </div>
+  <div id="resume-howell-seats" style="display:none">
+    <div class="field"><label>Votre siège en Nord / Sud</label><div class="seg">
+      <button type="button" class="seg-btn" id="resume-howell-seat-N" onclick="setResumedHowellSeat('NS','N')">Nord</button>
+      <button type="button" class="seg-btn" id="resume-howell-seat-S" onclick="setResumedHowellSeat('NS','S')">Sud</button>
+    </div></div>
+    <div class="field"><label>Votre siège en Est / Ouest</label><div class="seg">
+      <button type="button" class="seg-btn" id="resume-howell-seat-E" onclick="setResumedHowellSeat('EO','E')">Est</button>
+      <button type="button" class="seg-btn" id="resume-howell-seat-O" onclick="setResumedHowellSeat('EO','O')">Ouest</button>
+    </div></div>
   </div>
   <div class="boards-card" id="boards-card-inner">
     <div class="boards-header">
@@ -798,17 +818,42 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 let mode='mitchell', sens='NS', relaisLigne='EO', cfg={}, tourActuel=0, sim=[];
 let donnesData={}; // Métadonnée competition et donnes numérotées.
 let competitionSeat='';
+let competitionHowellSeats={NS:'',EO:''};
 const SEAT_NAMES={N:'Nord',S:'Sud',E:'Est',O:'Ouest'};
 function seatsForSide(side){return side==='NS'?['N','S']:side==='EO'?['E','O']:[];}
 function seatForRound(config,side,tour){
   if(!config?.competition||!side)return '';
-  const seat=config.roundSeats?.[tour]||config.seat||'';
+  const seat=['classique','heredia'].includes(config.mode)?config.seats?.[side]:(config.seat||'');
   return seatsForSide(side).includes(seat)?seat:'';
+}
+function validHowellSeats(seats){
+  return seatsForSide('NS').includes(seats?.NS)&&seatsForSide('EO').includes(seats?.EO);
+}
+function styleHowellSeats(prefix,seats){
+  for(const side of ['NS','EO'])for(const seat of seatsForSide(side)){
+    const el=document.getElementById(prefix+seat);
+    const selected=seats?.[side]===seat;
+    applyStyle(el,selected?(side==='NS'?GREEN:RED):OFF);
+    el.setAttribute('aria-pressed',String(selected));
+  }
+}
+function setHowellSeat(side,seat){
+  if(!seatsForSide(side).includes(seat))return;
+  competitionHowellSeats={...competitionHowellSeats,[side]:seat};
+  err('e-howell-seats',0);
+  styleHowellSeats('howell-seat-',competitionHowellSeats);
+}
+function setResumedHowellSeat(side,seat){
+  if(!cfg.competition||!['classique','heredia'].includes(cfg.mode)||!seatsForSide(side).includes(seat))return;
+  cfg.seats={...cfg.seats,[side]:seat};saveState();render();
 }
 function updateCompetitionSeatPicker(){
   const active=donnesData.competition===true;
-  document.getElementById('field-seat').style.display=active?'':'none';
+  const howell=['classique','heredia'].includes(mode);
+  document.getElementById('field-seat').style.display=active&&!howell?'':'none';
+  document.getElementById('field-howell-seats').style.display=active&&howell?'':'none';
   if(!active)return;
+  if(howell){styleHowellSeats('howell-seat-',competitionHowellSeats);return;}
   const seats=seatsForSide(sens);
   if(!seats.includes(competitionSeat))competitionSeat='';
   ['first','second'].forEach((key,i)=>{
@@ -823,17 +868,19 @@ function setCompetitionSeat(i){
   err('e-seat',0);updateCompetitionSeatPicker();
 }
 function setRoundCompetitionSeat(i){
-  if(!cfg.competition)return;
-  const side=['classique','heredia'].includes(cfg.mode)?howellSens(cfg.mode+'_'+(cfg.nbPaires||cfg.N*2)+'_'+cfg.D,cfg.paireHowell,tourActuel):cfg.sens;
-  const seat=seatsForSide(side)[i];if(!seat)return;
-  if(['classique','heredia'].includes(cfg.mode))cfg.roundSeats={...cfg.roundSeats,[tourActuel]:seat};
-  else cfg.seat=seat;
+  if(!cfg.competition||['classique','heredia'].includes(cfg.mode))return;
+  const seat=seatsForSide(cfg.sens)[i];if(!seat)return;
+  cfg.seat=seat;
   saveState();render();
 }
 function updateRoundSeatPicker(side){
   const el=document.getElementById('round-seat-field');
   const show=!!cfg.competition&&!!side;
-  el.style.display=show&&(['classique','heredia'].includes(cfg.mode)||!seatForRound(cfg,side,tourActuel))?'':'none';
+  const howell=['classique','heredia'].includes(cfg.mode);
+  const needsHowellSeats=!!cfg.competition&&howell&&!validHowellSeats(cfg.seats);
+  document.getElementById('resume-howell-seats').style.display=needsHowellSeats?'':'none';
+  if(needsHowellSeats)styleHowellSeats('resume-howell-seat-',cfg.seats);
+  el.style.display=show&&!howell&&!seatForRound(cfg,side,tourActuel)?'':'none';
   if(!show)return;
   const seat=seatForRound(cfg,side,tourActuel);
   document.getElementById('d-sens').textContent=seat?SEAT_NAMES[seat]:(side==='NS'?'N / S':'E / O');
@@ -1936,7 +1983,7 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   document.getElementById('f-dpt').value=dpt;
   document.getElementById('field-paire-howell').style.display=isHowell?'':'none';
   const competition=donnesData.competition===true;
-  document.getElementById('field-sens').style.display=isHowell&&!competition?'none':'';
+  document.getElementById('field-sens').style.display=isHowell?'none':'';
   document.getElementById('field-table').style.display=isHowell&&!competition?'none':'';
   // Champ relais : uniquement Mitchell/Guéridon avec nombre impair de paires
   const impair=!isHowell&&mv!=='guerid'&&(nbPaires%2!==0);
@@ -1950,11 +1997,12 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   if(!isHowell||competition){
     sens='NS';
     competitionSeat='';
+    competitionHowellSeats={NS:'',EO:''};
     applyStyle(document.getElementById('btn-ns'),GREEN);
     applyStyle(document.getElementById('btn-eo'),OFF);
   }
   updateCompetitionSeatPicker();
-  err('e-seat',0);
+  err('e-seat',0);err('e-howell-seats',0);
   window._nbPairesHowell = nbPaires || tables*2;
   window._nbPairesConfig = nbPaires;
   goTo('s-config');
@@ -2065,7 +2113,8 @@ function start(){
   const N=int('f-tables'),R=int('f-tours'),D=int('f-dpt');
   const competition=donnesData.competition===true;
   if(competition){
-    if(!seatsForSide(sens).includes(competitionSeat)){err('e-seat',1);return;}
+    if(isHowell){if(!validHowellSeats(competitionHowellSeats)){err('e-howell-seats',1);return;}}
+    else if(!seatsForSide(sens).includes(competitionSeat)){err('e-seat',1);return;}
     const table=int('f-table');
     if(table<1||table>N){document.getElementById('e-table').textContent='Choisir entre 1 et '+N;err('e-table',1);return;}
     err('e-table',0);
@@ -2075,7 +2124,6 @@ function start(){
     const nbP=window._nbPairesHowell||N*2;
     if(P<1||P>nbP){document.getElementById('e-paire-howell').textContent='Choisir entre 1 et '+nbP;err('e-paire-howell',1);return;}
     err('e-paire-howell',0);
-    if(competition){const first=howellSens(mode+'_'+nbP+'_'+D,P,0);if(first&&first!==sens){setSens(first);toast('Choisissez votre siège dans votre sens au premier tour.');return;}}
     cfg={N,R,D,mode,paireHowell:P,nbPaires:nbP};
   } else {
     const T=int('f-table');
@@ -2087,7 +2135,7 @@ function start(){
     cfg={T,N,R,D,sens,mode,relaisLigne,impair,phantomSim};
     sim=buildSim(T,N,R,mode,sens);
   }
-  if(competition){cfg.competition=true;cfg.seat=competitionSeat;cfg.startTable=int('f-table');cfg.roundSeats={};}
+  if(competition){cfg.competition=true;cfg.startTable=int('f-table');if(isHowell)cfg.seats={...competitionHowellSeats};else cfg.seat=competitionSeat;}
   tourActuel=0;
   saveState();
   goTo('s-jeu');
@@ -2282,7 +2330,7 @@ async function resumeTournoi(){
   // Recharger les donnes si un fichier était chargé
   if(s.donnesFichier){
     await chargerTournoi(s.donnesFichier, s.donnesFichier, true);
-    if(donnesData.competition===true){cfg.competition=true;cfg.roundSeats=cfg.roundSeats||{};}
+    if(donnesData.competition===true)cfg.competition=true;
   }
   render();
 }
