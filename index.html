@@ -360,22 +360,25 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 #s-visu .cpt-e{right:3px;top:50%;transform:translateY(-50%);}
 #s-visu .vcs{color:#6b9fd4;}#s-visu .vch{color:#d4706a;}#s-visu .vcd{color:#c8924a;}#s-visu .vcc{color:#6aaa78;}
 
-/* V63 — bloc compact, aucun score ni libellé. */
-#s-visu .par63-north{position:relative}
-#s-visu #par63-tile{position:absolute;inset:0 auto 0 0;width:calc(25% + 5px);display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:3px;padding:2px 1px;border:0;border-radius:8px;background:transparent;color:#f0ebe0;cursor:pointer;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
-#s-visu #par63-tile[hidden],#s-visu #par63-details[hidden]{display:none!important}
-#s-visu .par63-line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:2px;white-space:nowrap;font-size:clamp(9px,2.7vw,13px);letter-spacing:-.3px}#s-visu .par63-side{font-weight:550;opacity:.85}#s-visu .par63-contract{font-weight:750;white-space:nowrap;letter-spacing:-.3px}
-/* Séparer les camps sans modifier la taille desktop. */
-#s-visu .par63-line[data-side="NS"]+.par63-line[data-side="EO"]{margin-top:11px}
+/* Difficulté : deux groupes distincts, sans panneau interactif. */
+#s-visu .par63-north{position:relative;display:grid;grid-template-columns:minmax(0,1fr) calc((100% - 54px) / 2) minmax(0,1fr);column-gap:4px;align-items:center}
+#s-visu .par63-north>.hand-ns{grid-column:2;grid-row:1;width:100%;margin:0}
+#s-visu #par63-tile{grid-column:1;grid-row:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:16px;padding:2px 0;color:#f0ebe0;font-family:inherit;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
+#s-visu #par63-tile[hidden]{display:none!important}
+#s-visu .par63-camp{display:flex;flex-direction:column;gap:3px;min-width:0}
+#s-visu .par63-line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:2px;white-space:nowrap;font-size:clamp(9px,2.7vw,13px);letter-spacing:-.3px}
+#s-visu .par63-side{font-weight:550;opacity:.85}
+#s-visu .par63-contract{min-width:0;font-weight:750;white-space:normal;overflow-wrap:anywhere;letter-spacing:-.3px}
+#s-visu .par63-note{font-size:inherit;font-weight:650;white-space:nowrap;text-align:right;min-width:3.5ch}
+#s-visu .par63-note[data-state=pending]{opacity:.85}
+#s-visu .par63-note[data-state=unavailable]{opacity:.7}
 @media (max-width:600px){
-  #s-visu #par63-tile{width:calc(25% + 10px)}
-  #s-visu .par63-line{font-size:clamp(10.5px,3.2vw,13px)}
-  #s-visu .par63-contract{min-width:0;white-space:normal;overflow-wrap:anywhere}
+  #s-visu #par63-tile{gap:20px}
+  #s-visu .par63-camp{gap:4px}
+  #s-visu .par63-line{font-size:clamp(12.5px,3.85vw,15px);gap:1px;letter-spacing:-.45px}
+  #s-visu .par63-note{min-width:0}
+  #s-visu .par63-contract{letter-spacing:-.45px}
 }
-#s-visu .par63-note{font-size:inherit;font-weight:650;white-space:nowrap;text-align:right;min-width:3.5ch}#s-visu .par63-group+.par63-group{border-top:1px solid var(--border);padding-top:5px}
-#s-visu .par63-note[data-state=pending]{opacity:.85}#s-visu .par63-note[data-state=unavailable]{opacity:.7}
-#s-visu #par63-details{margin-top:8px;border:1px solid var(--border);background:var(--bg2);border-radius:8px;padding:10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:5px}
-#s-visu #par63-details select{max-width:100%;font-size:14px;background:var(--bg2);color:var(--text);border:1px solid var(--border);padding:4px}
 </style>
 </head>
 <body>
@@ -5026,40 +5029,36 @@ const MVTPar63 = (()=>{
  }
  const palette=['#b3edbd','#b8e4a6','#c9e69b','#dce398','#f0dc91','#f7ca83','#f9b37a','#ff9e7b','#ff897e','#ff777e'];
  function mount(root,d,cache,row,loadStatus='missing'){
-  const tile=root.querySelector('#par63-tile'),panel=root.querySelector('#par63-details');if(!tile||!panel)return;
-  const gs=groups(d,cache,row);
-  const open=!panel.hidden&&tile.getAttribute('aria-expanded')==='true';
-  const labelsKey=JSON.stringify(gs.map(g=>[g.side,g.contract]));
-  const detailsKey=JSON.stringify(gs.map(g=>[g.side,g.contract,g.note,g.best,g.choices.map(v=>[v.seat,v.r])]));
-  const same=tile.dataset.labelsKey===labelsKey&&tile.children.length===gs.length;
+  const tile=root.querySelector('#par63-tile');if(!tile)return;
+  const gs=groups(d,cache,row),camps=[];
+  for(const g of gs){
+   let camp=camps.find(c=>c.side===g.side);
+   if(!camp){camp={side:g.side,rows:[]};camps.push(camp);}
+   camp.rows.push(g);
+  }
+  const labelsKey=JSON.stringify(camps.map(c=>[c.side,c.rows.map(g=>g.contract)]));
+  const same=tile.dataset.labelsKey===labelsKey&&tile.children.length===camps.length;
   tile.hidden=!gs.length;
-  if(!gs.length){tile.replaceChildren();panel.replaceChildren();panel.hidden=true;tile.setAttribute('aria-expanded','false');tile.dataset.labelsKey=labelsKey;return;}
   if(!same){tile.replaceChildren();tile.dataset.labelsKey=labelsKey;}
   const format=g=>g.note!==null?g.note+'/10':g.pending&&loadStatus!=='error'?'—':'N/D';
-  for(let i=0;i<gs.length;i++){
-   const g=gs[i];let line=tile.children[i];
-   if(!same){
-    line=document.createElement('span');line.className='par63-line';line.dataset.side=g.side;
-    const side=document.createElement('span');side.className='par63-side';side.textContent=g.side;
-    const c=document.createElement('span');c.className='par63-contract';c.textContent=g.contract;
-    const n=document.createElement('span');n.className='par63-note';line.append(side,c,n);tile.append(line);
-   }
-   const n=line.children[2],value=format(g);
-   if(n.textContent!==value)n.textContent=value;
-   const color=g.note===null?'#abc0ae':palette[g.note-1];if(n.style.color!==color)n.style.color=color;
-   n.title=g.note!==null?'Difficulté estimée':g.pending?(loadStatus==='error'?'Chargement indisponible':'Calcul en attente'):'Note non déterminée';
-   n.dataset.state=g.note!==null?'ready':g.pending&&loadStatus!=='error'?'pending':'unavailable';
-  }
-  // Ne reconstruire les détails que si leur contenu évolue; garder leur état ouvert.
-  if(panel.dataset.detailsKey!==detailsKey){
-   panel.replaceChildren();panel.dataset.detailsKey=detailsKey;
-   for(const g of gs){
-    const detail=document.createElement('div');detail.className='par63-group';const heading=document.createElement('strong');heading.textContent=g.side+' '+g.contract+(g.best?' · '+labels[g.best]:'');detail.append(heading);
-    for(const v of g.choices){const item=document.createElement('div');item.textContent=(v.seat?labels[v.seat]+' : ':'')+(v.r?.note!=null?v.r.note+'/10 · '+v.r.status:v.r?'Note indéterminée':v.seat?'Calcul non disponible':'Contrat non réalisable ou non reconnu');detail.append(item);if(v.r?.flags?.length){const x=document.createElement('div');x.textContent=v.r.flags.join(' · ');detail.append(x);}if(v.r?.evidence?.length){const x=document.createElement('div');x.textContent=v.r.evidence.map(e=>String(e.label)).join(' · ');detail.append(x);}}
-    panel.append(detail);
+  for(let i=0;i<camps.length;i++){
+   const camp=camps[i];let group=tile.children[i];
+   if(!same){group=document.createElement('div');group.className='par63-camp';group.dataset.side=camp.side;tile.append(group);}
+   for(let j=0;j<camp.rows.length;j++){
+    const g=camp.rows[j];let line=group.children[j];
+    if(!same){
+     line=document.createElement('span');line.className='par63-line';line.dataset.side=g.side;
+     const side=document.createElement('span');side.className='par63-side';side.textContent=g.side;
+     const c=document.createElement('span');c.className='par63-contract';c.textContent=g.contract;
+     const n=document.createElement('span');n.className='par63-note';line.append(side,c,n);group.append(line);
+    }
+    const n=line.children[2],value=format(g);
+    if(n.textContent!==value)n.textContent=value;
+    const color=g.note===null?'#abc0ae':palette[g.note-1];if(n.style.color!==color)n.style.color=color;
+    n.dataset.state=g.note!==null?'ready':g.pending&&loadStatus!=='error'?'pending':'unavailable';
    }
   }
-  panel.hidden=!open;tile.title='Contrats de séance et difficulté estimée';tile.setAttribute('aria-expanded',String(open));tile.setAttribute('aria-label',gs.map(g=>g.side+' '+g.contract+' '+(g.note!==null?g.note+' sur 10':g.pending&&loadStatus!=='error'?'calcul en attente':'note indisponible')).join(', ')+'. Afficher les détails');tile.onclick=()=>{panel.hidden=!panel.hidden;tile.setAttribute('aria-expanded',String(!panel.hidden));};
+  tile.setAttribute('aria-label',gs.map(g=>g.side+' '+g.contract+' '+(g.note!==null?g.note+' sur 10':g.pending&&loadStatus!=='error'?'calcul en attente':'note indisponible')).join(', '));
  }
  return {parts,sessionParts,candidates,groups,readSidecar,requestSidecar,mount};
 })();
@@ -5156,7 +5155,7 @@ function visuRender(i) {
         <span class="vbadge ${vulCls}">${vEsc(vulLabel)}</span>
       </div>
     </div>
-    <div class="diag-card">${visuRenderDiag(hands, dealer, vul)}</div><div id="par63-details" hidden></div>`;
+    <div class="diag-card">${visuRenderDiag(hands, dealer, vul)}</div>`;
 
   document.getElementById('visu-content').innerHTML = html;
   try{MVTPar63.mount(document.getElementById('visu-content'),d,par63Cache,visuSessionRow(d),par63Entry?.status||'missing');}catch(_){}
@@ -5255,7 +5254,7 @@ function visuRenderDiag(hands, dealer, vul) {
   };
 
   return `<div class="diag-grid">
-    <div class="diag-row diag-row-ns par63-north"><button type="button" id="par63-tile" hidden aria-controls="par63-details" aria-expanded="false"></button>${handBox('N', true)}</div>
+    <div class="diag-row diag-row-ns par63-north"><div id="par63-tile" role="group" hidden></div>${handBox('N', true)}</div>
     <div class="diag-row">
       <div class="diag-col">${handBox('W', false)}</div>
       <div class="compass-cell"><div class="compass">
