@@ -50,7 +50,14 @@ class Test(unittest.TestCase):
             (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":"TEST40.dup","data":base64.b64encode(dup()*40).decode()}]}))
             process(root)
             data=json.loads((root/"donnes-nom-TEST40.json").read_text())
-            self.assertEqual(set(data),{str(n) for n in range(1,41)})
+            self.assertEqual(set(data),{str(n) for n in range(1,41)} | {"competition"})
+            self.assertIs(data["competition"], True)
+            for n in range(1,41):
+                row=data[str(n)]
+                self.assertEqual(row["noteN"],row["noteS"])
+                self.assertEqual(row["noteE"],row["noteO"])
+                self.assertEqual(row["noteN"],row["noteNs"])
+                self.assertEqual(row["noteE"],row["noteEo"])
             self.assertEqual(read_pbn((root/"donnes-nom-TEST40.pbn").read_bytes()),boards)
     def test_failure_notification(self):
         with tempfile.TemporaryDirectory() as tmp:

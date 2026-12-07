@@ -121,7 +121,7 @@ const tbody={set innerHTML(value){rows.length=0;},appendChild(row){rows.push(row
 const context=vm.createContext({
   document:{getElementById(){return tbody;},createElement(){return {classList:{add(){}}};}},
   getDonne(){return {ns:'',eo:'',noteNs:'',noteEo:''};},
-  escapeHtml(s){return s;},renderNoteCombined(){return '';},renderContract(){return '';}
+  escapeHtml(s){return s;},renderNoteCombined(){return '';},renderEditorNotes(){return '';},renderContract(){return '';}
 });
 const sessionStart=html.indexOf('let donnes = {};');
 const sessionEnd=html.indexOf('let gameDate',sessionStart);
@@ -167,7 +167,7 @@ const nodes={
   'mobile-note-ns-1':{id:'mobile-note-ns-1',value:'nouveau & <test>',focus(){focused=true;}},
   'mobile-note-eo-1':{id:'mobile-note-eo-1',value:'EO'}
 };
-const {edit,open, syncOpen}=new Function('donnes','document',html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn {edit:editBoardNote,open:openMobileNote,syncOpen:syncMobileNoteOpen};')(model,{getElementById:id=>nodes[id]});
+const {edit,open, syncOpen}=new Function('donnes','document',html.slice(sessionStart,sessionEnd).replace('let donnes = {};','')+'\n'+html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn {edit:editBoardNote,open:openMobileNote,syncOpen:syncMobileNoteOpen};')(model,{getElementById:id=>nodes[id]});
 edit(1,'noteNs',nodes['mobile-note-ns-1']);
 assert.equal(model[1].noteNs,'nouveau & <test>');
 assert.equal(nodes['note-ns-1'].value,model[1].noteNs);
@@ -300,3 +300,14 @@ const jsonApi=new Function('getToken','hasValidGhToken','ghReadJsonFile','isSess
  clock+=31000;const expired=jsonApi.read('session.json');assert.equal(jsonReads,5);jsonResolve();await expired;
  console.log('MVT session JSON: prefetch, version invalidation, isolated copies, expiry and access revocation passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+// Competition: distinct editable seats and explicit empty notes.
+const compHelpers=new Function(html.slice(sessionStart,sessionEnd)+'\nreturn {competitionRow,boardNoteValue,noteFields};')();
+const compRow=compHelpers.competitionRow({ns:'4P',eo:'',noteNs:'NS initial',noteEo:'EO initial'});
+assert.equal(compRow.noteN,'NS initial');assert.equal(compRow.noteS,'NS initial');
+assert.equal(compRow.noteE,'EO initial');assert.equal(compRow.noteO,'EO initial');
+compRow.noteS='';assert.equal(compHelpers.boardNoteValue(compRow,'noteS'),'');
+assert.equal(compHelpers.boardNoteValue(compRow,'noteN'),'NS initial');
+vm.runInContext('editorCompetition=true;donnes={};sessionBoardCount=36;buildTable()',context);
+for(const seat of ['n','s','e','o']){assert.ok(rows[0].innerHTML.includes('id="note-'+seat+'-1"'));assert.ok(rows[1].innerHTML.includes('id="mobile-note-'+seat+'-1"'));}
+console.log('MVT competition notes: independent fields and explicit empty notes passed.');

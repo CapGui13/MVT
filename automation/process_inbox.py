@@ -102,7 +102,11 @@ def publish(root,entry):
     pbn_path.write_text(pbn,encoding="utf-8")
     try:
         # Conserver le format JSON existant : clés de donnes, avec métadonnée date si présente.
-        result=dict(data)
+        result={"competition": True}
+        for number, row in data.items():
+            ns=row.get("noteNs", row.get("note", ""))
+            eo=row.get("noteEo", "")
+            result[number]={**row, "noteN": ns, "noteS": ns, "noteE": eo, "noteO": eo}
         if identity["date"]:
             result["date"]=identity["date"]
         write_json(json_path,result)

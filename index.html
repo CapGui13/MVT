@@ -277,6 +277,7 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
   #s-gen2 .mobile-note-fields .col-eo{color:var(--eo);}
   #s-gen2.compact-notes #th-note-ns,
   #s-gen2.compact-notes #th-note-eo,
+  #s-gen2.compact-notes .seat-note-heading,
   #s-gen2.compact-notes tbody td.note-input-cell{display:none;}
 }
 #s-gen2 tr.note-display-row td{padding:2px 10px 9px;font-size:12px;color:var(--text2);font-style:italic;line-height:1.3;word-break:break-word;}
@@ -491,6 +492,11 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
       <button class="seg-btn" id="btn-eo" onclick="setSens('EO')">Est / Ouest</button>
     </div>
   </div>
+  <div class="field" id="field-seat" style="display:none">
+    <label>Votre siège</label>
+    <div class="seg"><button type="button" class="seg-btn" id="btn-seat-first" onclick="setCompetitionSeat(0)"></button><button type="button" class="seg-btn" id="btn-seat-second" onclick="setCompetitionSeat(1)"></button></div>
+    <p class="err err-inline" id="e-seat" style="visibility:hidden;display:block;min-height:16px">Choisissez votre siège</p>
+  </div>
   <!-- Mitchell : table de départ -->
   <div class="field" id="field-table">
     <label>Votre table de départ</label>
@@ -574,6 +580,10 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <span class="badge badge-saut" id="d-saut" style="visibility:hidden">⤵ Saut</span>
     <span class="badge badge-guerid" id="d-guerid" style="visibility:hidden">⇄ Tables miroir</span>
     <span class="badge badge-relais" id="d-relais" style="visibility:hidden">⏸ Relais</span>
+  </div>
+  <div class="field" id="round-seat-field" style="display:none">
+    <label>Votre siège à ce tour</label>
+    <div class="seg"><button type="button" class="seg-btn" id="round-seat-first" onclick="setRoundCompetitionSeat(0)"></button><button type="button" class="seg-btn" id="round-seat-second" onclick="setRoundCompetitionSeat(1)"></button></div>
   </div>
   <div class="boards-card" id="boards-card-inner">
     <div class="boards-header">
@@ -756,7 +766,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div id="manual-import-progress" class="mvt-progress" role="status" aria-live="polite" style="color:var(--text2);font-size:12px;margin-bottom:8px;" hidden></div>
     <div class="table-wrap">
       <table id="main-table">
-        <thead><tr>
+        <thead><tr id="board-table-head">
           <th style="width:36px;text-align:center">#</th>
           <th>NS</th>
           <th>EO</th>
@@ -786,7 +796,55 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 
 <script>
 let mode='mitchell', sens='NS', relaisLigne='EO', cfg={}, tourActuel=0, sim=[];
-let donnesData={}; // {numDonne: {ns, eo, note}}
+let donnesData={}; // Métadonnée competition et donnes numérotées.
+let competitionSeat='';
+const SEAT_NAMES={N:'Nord',S:'Sud',E:'Est',O:'Ouest'};
+function seatsForSide(side){return side==='NS'?['N','S']:side==='EO'?['E','O']:[];}
+function seatForRound(config,side,tour){
+  if(!config?.competition||!side)return '';
+  const seat=config.roundSeats?.[tour]||config.seat||'';
+  return seatsForSide(side).includes(seat)?seat:'';
+}
+function updateCompetitionSeatPicker(){
+  const active=donnesData.competition===true;
+  document.getElementById('field-seat').style.display=active?'':'none';
+  if(!active)return;
+  const seats=seatsForSide(sens);
+  if(!seats.includes(competitionSeat))competitionSeat='';
+  ['first','second'].forEach((key,i)=>{
+    const el=document.getElementById('btn-seat-'+key);
+    el.textContent=SEAT_NAMES[seats[i]];
+    applyStyle(el,competitionSeat===seats[i]?(sens==='NS'?GREEN:RED):OFF);
+    el.setAttribute('aria-pressed',String(competitionSeat===seats[i]));
+  });
+}
+function setCompetitionSeat(i){
+  competitionSeat=seatsForSide(sens)[i]||'';
+  err('e-seat',0);updateCompetitionSeatPicker();
+}
+function setRoundCompetitionSeat(i){
+  if(!cfg.competition)return;
+  const side=['classique','heredia'].includes(cfg.mode)?howellSens(cfg.mode+'_'+(cfg.nbPaires||cfg.N*2)+'_'+cfg.D,cfg.paireHowell,tourActuel):cfg.sens;
+  const seat=seatsForSide(side)[i];if(!seat)return;
+  if(['classique','heredia'].includes(cfg.mode))cfg.roundSeats={...cfg.roundSeats,[tourActuel]:seat};
+  else cfg.seat=seat;
+  saveState();render();
+}
+function updateRoundSeatPicker(side){
+  const el=document.getElementById('round-seat-field');
+  const show=!!cfg.competition&&!!side;
+  el.style.display=show&&(['classique','heredia'].includes(cfg.mode)||!seatForRound(cfg,side,tourActuel))?'':'none';
+  if(!show)return;
+  const seat=seatForRound(cfg,side,tourActuel);
+  document.getElementById('d-sens').textContent=seat?SEAT_NAMES[seat]:(side==='NS'?'N / S':'E / O');
+  const seats=seatsForSide(side);
+  ['first','second'].forEach((key,i)=>{
+    const button=document.getElementById('round-seat-'+key);
+    button.textContent=SEAT_NAMES[seats[i]];
+    applyStyle(button,seat===seats[i]?(side==='NS'?GREEN:RED):OFF);
+    button.setAttribute('aria-pressed',String(seat===seats[i]));
+  });
+}
 
 // DB Mitchell : [paires, tables, mouvement, positions_jouees, dpt, deficient]
 // donnes en circulation = tables × dpt
@@ -1456,6 +1514,11 @@ let navHistory=[];
 
 // Combine noteNs/noteEo (nouveau format) avec repli sur l'ancien champ unique "note".
 // nsColor/eoColor : couleurs CSS à appliquer à chaque partie (pour matcher la couleur du camp).
+function formatSeatNote(info,seat){
+  if(!['N','S','E','O'].includes(seat))return '';
+  const note=boardNoteValue(info,'note'+seat);
+  return note?'<span style="color:#4ade80">'+escapeHtml(note)+'</span>':'';
+}
 function formatChipNote(info, nsColor, eoColor){
   const ns=info.noteNs||info.note||'';
   const eo=info.noteEo||'';
@@ -1468,6 +1531,10 @@ function formatChipNote(info, nsColor, eoColor){
 // Variante éditable (double-clic) de formatChipNote, utilisée uniquement dans "Liste des donnes".
 // Le champ historique "note" (sans distinction NS/EO) est traité comme "noteNs" à l'édition.
 function formatChipNoteEditable(d, info, nsColor, eoColor){
+  if(donnesData.competition===true){
+    const parts=noteFields(true).filter(field=>boardNoteValue(info,field)).map(field=>'<span style="color:'+(noteCamp(field)==='ns'?nsColor:eoColor)+'">'+field.slice(4)+': <span class="chip-note-value" data-donne="'+d+'" data-field="'+field+'" ondblclick="startEditListeChip(this)">'+escapeHtml(boardNoteValue(info,field))+'</span></span>');
+    return parts.length?'<div class="chip-note">'+parts.join(' &nbsp;·&nbsp; ')+'</div>':'';
+  }
   const ns=info.noteNs||info.note||'';
   const eo=info.noteEo||'';
   if(!ns && !eo) return '';
@@ -1479,7 +1546,7 @@ function formatChipNoteEditable(d, info, nsColor, eoColor){
 
 function updateListeDonnesBtn(){
   const b=document.getElementById('btn-liste-donnes');
-  if(b) b.style.display=Object.keys(donnesData).length?'':'none';
+  if(b) b.style.display=Object.keys(donnesData).some(k=>/^\d+$/.test(k))?'':'none';
 }
 
 function renderListeDonnes(){
@@ -1566,18 +1633,20 @@ async function saveListeDonneChip(num, field, val, el){
   const fname=window._donnesFichier;
   if(!fname){toast('✕ Fichier introuvable pour cette séance.','error');el.textContent=original;return;}
   if(chipSaveBusy){toast('Enregistrement en cours. Réessaie après sa fin.');el.textContent=original;return;}
-  if(!['ns','eo','noteNs','noteEo'].includes(field)){el.textContent=original;return;}
+  if(!['ns','eo',...noteFields(donnesData.competition===true)].includes(field)){el.textContent=original;return;}
   const request={fname,token:getToken(),data:donnesData};
   chipSaveBusy=request;
   const isCurrent=()=>hasValidGhToken()&&getToken()===request.token&&window._donnesFichier===fname&&donnesData===request.data;
-  const draft={...request.data,[num]:{...(request.data[num]||{ns:'',eo:'',noteNs:'',noteEo:''}),[field]:val}};
+  const oldRow=request.data[num]||{ns:'',eo:'',noteNs:'',noteEo:''};
+  const draft={...request.data,[num]:{...(request.data.competition===true?competitionRow(oldRow):oldRow),[field]:val}};
   if(field==='noteNs'&&draft[num].note)delete draft[num].note;
   el.style.opacity='0.5';el.setAttribute('aria-busy','true');
   const sorted={};
   if(draft.date)sorted.date=draft.date;
+  if(draft.competition===true)sorted.competition=true;
   Object.keys(draft).map(Number).filter(n=>!isNaN(n)).sort((a,b)=>a-b).forEach(n=>{
     const dd=draft[n];
-    if(dd&&(dd.ns||dd.eo||dd.noteNs||dd.noteEo||dd.note))sorted[n]=dd;
+    if(dd&&(draft.competition===true||dd.ns||dd.eo||hasBoardNote(dd)))sorted[n]=dd;
   });
   try{
     const result=await ghUpload(fname,JSON.stringify(sorted,null,2),false,sessionExpectedSha(fname));
@@ -1866,8 +1935,9 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   document.getElementById('f-tours').value=tours;
   document.getElementById('f-dpt').value=dpt;
   document.getElementById('field-paire-howell').style.display=isHowell?'':'none';
-  document.getElementById('field-sens').style.display=isHowell?'none':'';
-  document.getElementById('field-table').style.display=isHowell?'none':'';
+  const competition=donnesData.competition===true;
+  document.getElementById('field-sens').style.display=isHowell&&!competition?'none':'';
+  document.getElementById('field-table').style.display=isHowell&&!competition?'none':'';
   // Champ relais : uniquement Mitchell/Guéridon avec nombre impair de paires
   const impair=!isHowell&&mv!=='guerid'&&(nbPaires%2!==0);
   document.getElementById('field-relais').style.display=impair?'':'none';
@@ -1877,11 +1947,14 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   } else {
     relaisLigne='EO'; // reset si le champ est masqué
   }
-  if(!isHowell){
+  if(!isHowell||competition){
     sens='NS';
+    competitionSeat='';
     applyStyle(document.getElementById('btn-ns'),GREEN);
     applyStyle(document.getElementById('btn-eo'),OFF);
   }
+  updateCompetitionSeatPicker();
+  err('e-seat',0);
   window._nbPairesHowell = nbPaires || tables*2;
   window._nbPairesConfig = nbPaires;
   goTo('s-config');
@@ -1889,7 +1962,7 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
 }
 
 function setRelais(r){relaisLigne=r;applyStyle(document.getElementById('btn-relais-ns'),r==='NS'?GREEN:OFF);applyStyle(document.getElementById('btn-relais-eo'),r==='EO'?RED:OFF);updateEvents();}
-function setSens(s){sens=s;applyStyle(document.getElementById('btn-ns'),s==='NS'?GREEN:OFF);applyStyle(document.getElementById('btn-eo'),s==='EO'?RED:OFF);updateEvents();}
+function setSens(s){if(sens!==s)competitionSeat='';sens=s;applyStyle(document.getElementById('btn-ns'),s==='NS'?GREEN:OFF);applyStyle(document.getElementById('btn-eo'),s==='EO'?RED:OFF);err('e-seat',0);updateCompetitionSeatPicker();updateEvents();}
 
 function updateEvents(){
   const N=int('f-tables'),R=int('f-tours'),D=int('f-dpt');
@@ -1990,11 +2063,19 @@ function buildSim(T,N,R,mode,sens){
 function start(){
   const isHowell=['classique','heredia'].includes(mode);
   const N=int('f-tables'),R=int('f-tours'),D=int('f-dpt');
+  const competition=donnesData.competition===true;
+  if(competition){
+    if(!seatsForSide(sens).includes(competitionSeat)){err('e-seat',1);return;}
+    const table=int('f-table');
+    if(table<1||table>N){document.getElementById('e-table').textContent='Choisir entre 1 et '+N;err('e-table',1);return;}
+    err('e-table',0);
+  }
   if(isHowell){
     const P=int('f-paire-howell');
     const nbP=window._nbPairesHowell||N*2;
     if(P<1||P>nbP){document.getElementById('e-paire-howell').textContent='Choisir entre 1 et '+nbP;err('e-paire-howell',1);return;}
     err('e-paire-howell',0);
+    if(competition){const first=howellSens(mode+'_'+nbP+'_'+D,P,0);if(first&&first!==sens){setSens(first);toast('Choisissez votre siège dans votre sens au premier tour.');return;}}
     cfg={N,R,D,mode,paireHowell:P,nbPaires:nbP};
   } else {
     const T=int('f-table');
@@ -2006,6 +2087,7 @@ function start(){
     cfg={T,N,R,D,sens,mode,relaisLigne,impair,phantomSim};
     sim=buildSim(T,N,R,mode,sens);
   }
+  if(competition){cfg.competition=true;cfg.seat=competitionSeat;cfg.startTable=int('f-table');cfg.roundSeats={};}
   tourActuel=0;
   saveState();
   goTo('s-jeu');
@@ -2065,6 +2147,7 @@ function render(){
       : etat.tableAffichee===String(N)));
     document.getElementById('d-relais').style.visibility=estRelais?'visible':'hidden';
   }
+  updateRoundSeatPicker(mySens);
   const container=document.getElementById('d-donnes');
   container.innerHTML='';
   const boardsCard=document.getElementById('boards-card-inner');
@@ -2095,7 +2178,8 @@ function render(){
       const otherHtml=otherVal?`<span class="chip-score-item chip-score-other"><span class="chip-score-label">${otherLabel}</span>${escapeHtml(otherVal)}</span>`:'';
       const nsColor=isEoMine?'#f87171':'#4ade80';
       const eoColor=isEoMine?'#4ade80':'#f87171';
-      const noteHtml=formatChipNote(info,nsColor,eoColor)?`<div class="chip-note">${formatChipNote(info,nsColor,eoColor)}</div>`:'';
+      const noteText=cfg.competition?formatSeatNote(info,seatForRound(cfg,mySens,t)):formatChipNote(info,nsColor,eoColor);
+       const noteHtml=noteText?`<div class="chip-note">${noteText}</div>`:'';
       const clicAttr=hasValidGhToken()?`onclick="openVisu(${d})" style="cursor:pointer;"`:'';
       div.innerHTML=`
         <div class="chip-num" ${clicAttr}>${d}</div>
@@ -2198,6 +2282,7 @@ async function resumeTournoi(){
   // Recharger les donnes si un fichier était chargé
   if(s.donnesFichier){
     await chargerTournoi(s.donnesFichier, s.donnesFichier, true);
+    if(donnesData.competition===true){cfg.competition=true;cfg.roundSeats=cfg.roundSeats||{};}
   }
   render();
 }
@@ -2693,6 +2778,23 @@ addNavListener('btn-next', 1);
 
 // ── PAR des donnes (s-gen2) ──
 let donnes = {};
+let editorCompetition=false;
+// Une note explicitement vide ne retombe jamais sur celle du partenaire.
+function boardNoteValue(row,field){
+  if(Object.hasOwn(row,field))return String(row[field]??'');
+  if(field==='noteN'||field==='noteS')return String(row.noteNs??row.note??'');
+  if(field==='noteE'||field==='noteO')return String(row.noteEo??'');
+  return field==='noteNs'?String(row.noteNs??row.note??''):String(row.noteEo??'');
+}
+function competitionRow(row){
+  return {...row,noteN:boardNoteValue(row,'noteN'),noteS:boardNoteValue(row,'noteS'),noteE:boardNoteValue(row,'noteE'),noteO:boardNoteValue(row,'noteO')};
+}
+function noteFields(competition){
+  return competition?['noteN','noteS','noteE','noteO']:['noteNs','noteEo'];
+}
+function noteSide(field){return field.slice(4).toLowerCase();}
+function noteCamp(field){return ['noteN','noteS','noteNs'].includes(field)?'ns':'eo';}
+function hasBoardNote(row){return [...noteFields(true),...noteFields(false)].some(f=>!!row[f])||!!row.note;}
 const MAX_SESSION_BOARDS = 40;
 let sessionBoardCount = 36;
 function sessionBoardLimit(data) {
@@ -2804,11 +2906,11 @@ function onDayInput() {
 }
 
 // ─── Data ─────────────────────────────────────────────────────
-function getDonne(n){ return donnes[n] || {ns:'',eo:'',noteNs:'',noteEo:''}; }
+function getDonne(n){ return donnes[n] || (editorCompetition?competitionRow({ns:'',eo:''}):{ns:'',eo:'',noteNs:'',noteEo:''}); }
 function setDonne(n, field, val){
-  if(!donnes[n]) donnes[n]={ns:'',eo:'',noteNs:'',noteEo:''};
+  if(!donnes[n]) donnes[n]=getDonne(n);
   donnes[n][field]=val.trim();
-  if(!donnes[n].ns && !donnes[n].eo && !donnes[n].noteNs && !donnes[n].noteEo) delete donnes[n];
+  if(!editorCompetition&&!donnes[n].ns&&!donnes[n].eo&&!hasBoardNote(donnes[n]))delete donnes[n];
 }
 
 // ─── Contract rendering ───────────────────────────────────────
@@ -2885,15 +2987,20 @@ function renderNoteCombined(noteNs, noteEo){
   if(noteEo) parts.push('<span class="note-tag note-tag-eo">EO</span> '+escapeHtml(noteEo));
   return parts.length ? '💬 ' + parts.join('&nbsp;&nbsp;·&nbsp;&nbsp;') : '';
 }
+function renderEditorNotes(row){
+  if(!editorCompetition)return renderNoteCombined(row.noteNs,row.noteEo);
+  const parts=noteFields(true).filter(f=>boardNoteValue(row,f)).map(f=>'<span class="note-tag note-tag-'+noteCamp(f)+'">'+f.slice(4)+'</span> '+escapeHtml(boardNoteValue(row,f)));
+  return parts.length?'💬 '+parts.join('&nbsp;&nbsp;·&nbsp;&nbsp;'):'';
+}
 function syncNoteRow(n){
   const d = getDonne(n);
   const row = document.getElementById('noterow-'+n);
   const mainRow = document.getElementById('tr-'+n);
-  const has = !!(d.noteNs || d.noteEo);
+  const has = !!renderEditorNotes(d);
   if(mainRow) mainRow.classList.toggle('has-note', has);
   if(!row) return;
   row.classList.toggle('has-note', has);
-  row.querySelector('.mobile-note-preview').innerHTML = renderNoteCombined(d.noteNs, d.noteEo) || 'Fermer';
+  row.querySelector('.mobile-note-preview').innerHTML = renderEditorNotes(d) || 'Fermer';
 }
 
 function syncMobileNoteOpen(n, details){
@@ -2910,13 +3017,13 @@ function openMobileNote(n, event){
   if(!details) return;
   details.open = true;
   syncMobileNoteOpen(n, details);
-  document.getElementById('mobile-note-ns-'+n)?.focus();
+  document.getElementById('mobile-note-'+(editorCompetition?'n':'ns')+'-'+n)?.focus();
 }
 
 // Les champs desktop et mobile éditent le même objet, sans reconstruire la ligne pendant la saisie.
 function editBoardNote(n, field, input){
   setDonne(n, field, input.value);
-  const side = field === 'noteNs' ? 'ns' : 'eo';
+  const side = noteSide(field);
   const otherId = input.id.startsWith('mobile-') ? 'note-'+side+'-'+n : 'mobile-note-'+side+'-'+n;
   const other = document.getElementById(otherId);
   if(other) other.value = input.value;
@@ -2925,6 +3032,8 @@ function editBoardNote(n, field, input){
 
 // ─── Table ────────────────────────────────────────────────────
 function buildTable() {
+  const fields=noteFields(editorCompetition);
+  document.getElementById('board-table-head').innerHTML='<th style="width:36px;text-align:center">#</th><th>NS</th><th>EO</th>'+fields.map(f=>'<th class="seat-note-heading" id="th-note-'+noteSide(f)+'">Note '+f.slice(4).toUpperCase()+'</th>').join('');
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
   for (let i = 1; i <= Math.max(sessionBoardCount,sessionBoardLimit(donnes)); i++) {
@@ -2932,7 +3041,7 @@ function buildTable() {
     const tr = document.createElement('tr');
     tr.id = 'tr-' + i;
     if (i % 2 === 1 && i > 1) tr.classList.add('sep-thick');
-    if (d.noteNs || d.noteEo) tr.classList.add('has-note');
+    if (renderEditorNotes(d)) tr.classList.add('has-note');
 
     const nsHtml = d.ns ? renderContract(d.ns, 'ns') : '';
     const eoHtml = d.eo ? renderContract(d.eo, 'eo') : '';
@@ -2945,25 +3054,15 @@ function buildTable() {
       <td><div class="ce col-eo" contenteditable="true" spellcheck="false"
         data-n="${i}" data-field="eo" data-col="eo"
         >${eoHtml}</div></td>
-      <td class="note-input-cell"><input type="text" class="note-input col-ns" id="note-ns-${i}" value="${escapeHtml(d.noteNs)}" placeholder=""
-        autocomplete="off" autocorrect="off"
-        oninput="editBoardNote(${i},'noteNs',this)"
-        onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
-        onfocus="this.select()"/></td>
-      <td class="note-input-cell"><input type="text" class="note-input col-eo" id="note-eo-${i}" value="${escapeHtml(d.noteEo)}" placeholder=""
-        autocomplete="off" autocorrect="off"
-        oninput="editBoardNote(${i},'noteEo',this)"
-        onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
-        onfocus="this.select()"/></td>`;
+      ${fields.map(f=>`<td class="note-input-cell"><input type="text" class="note-input col-${noteCamp(f)}" id="note-${noteSide(f)}-${i}" value="${escapeHtml(boardNoteValue(d,f))}" placeholder="" autocomplete="off" autocorrect="off" oninput="editBoardNote(${i},'${f}',this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onfocus="this.select()"/></td>`).join('')}`;
     tbody.appendChild(tr);
     const noteTr = document.createElement('tr');
-    noteTr.className = 'note-display-row' + ((d.noteNs || d.noteEo) ? ' has-note' : '');
+    noteTr.className = 'note-display-row' + (renderEditorNotes(d) ? ' has-note' : '');
     noteTr.id = 'noterow-' + i;
     noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor" ontoggle="syncMobileNoteOpen(${i},this)">
-      <summary><span class="mobile-note-preview">${renderNoteCombined(d.noteNs, d.noteEo) || 'Fermer'}</span></summary>
+      <summary><span class="mobile-note-preview">${renderEditorNotes(d) || 'Fermer'}</span></summary>
       <div class="mobile-note-fields">
-        <label><span class="note-tag note-tag-ns">Note NS</span><textarea rows="2" class="col-ns" id="mobile-note-ns-${i}" oninput="editBoardNote(${i},'noteNs',this)">${escapeHtml(d.noteNs)}</textarea></label>
-        <label><span class="note-tag note-tag-eo">Note EO</span><textarea rows="2" class="col-eo" id="mobile-note-eo-${i}" oninput="editBoardNote(${i},'noteEo',this)">${escapeHtml(d.noteEo)}</textarea></label>
+        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
       </div>
     </details></td>`;
     tbody.appendChild(noteTr);
@@ -3145,12 +3244,12 @@ async function importPBN(input) {
       window._donnesFichier = null;
       // Ne pas mélanger deux séances différentes ; conserver les saisies si
       // l'on recharge le même fichier dans la séance courante.
-      if(sessionBase&&identity.base!==sessionBase){donnes={};sessionBoardCount=36;}
+      if(sessionBase&&identity.base!==sessionBase){donnes={};editorCompetition=false;sessionBoardCount=36;}
       sessionBoardCount = Math.max(sessionBoardCount,sessionBoardLimit(imported.data));
       let filled = 0;
       for (const [num, d] of Object.entries(imported.data)) {
         const n = parseInt(num);
-        if (!donnes[n]) donnes[n] = {ns:'', eo:'', noteNs:'', noteEo:''};
+        if (!donnes[n]) donnes[n] = editorCompetition?competitionRow(d):{ns:'', eo:'', noteNs:'', noteEo:''};
         let changed = false;
         if (d.ns && !donnes[n].ns) { donnes[n].ns = d.ns; changed = true; }
         if (d.eo && !donnes[n].eo) { donnes[n].eo = d.eo; changed = true; }
@@ -3987,6 +4086,7 @@ async function publish(){
 
     const sorted={};
     if(gameDate) sorted['date']=gameDate;
+    if(editorCompetition)sorted.competition=true;
     Object.keys(donnes).map(Number).sort((a,b)=>a-b).forEach(k=>{ sorted[k]=donnes[k]; });
     const dateStr=gameDate||`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}-${String(new Date().getDate()).padStart(2,'0')}`;
     const jsonFname = publicationBase(sessionBase,sessionSourceDate,gameDate,dateStr)+'.json';
@@ -4609,6 +4709,7 @@ function openGen2Fresh(){
   cancelSessionOpen();
   loadedSessionRevision=null;
   donnes={};
+  editorCompetition=false;
   resetLocalPbn();
   window._donnesFichier=null;
   sessionBase=''; sessionSourceDate=''; clearGameDate(); showSessionName();
@@ -4629,6 +4730,7 @@ async function openGen2FromFile(id,trigger=null){
     if(!sessionOpenIsCurrent(request))return;
     // Réinitialiser les donnes
     donnes={};
+    editorCompetition=data.competition===true;
     resetLocalPbn();
     // Le PBN correspondant partage le même nom de base que le JSON (donnesYYYY-MM-DD.pbn)
     window._donnesFichier=g.fname;
@@ -4639,8 +4741,8 @@ async function openGen2FromFile(id,trigger=null){
       const n=parseInt(k);
       if(/^\d+$/.test(k)&&n>=1&&n<=MAX_SESSION_BOARDS){
         const entry=data[k];
-        if(entry&&(n>36||entry.ns||entry.eo||entry.note||entry.noteNs||entry.noteEo)){
-          donnes[n]={ns:entry.ns||'',eo:entry.eo||'',noteNs:entry.noteNs||entry.note||'',noteEo:entry.noteEo||''};
+        if(entry&&(editorCompetition||n>36||entry.ns||entry.eo||hasBoardNote(entry))){
+          donnes[n]=editorCompetition?competitionRow(entry):{ns:entry.ns||'',eo:entry.eo||'',noteNs:entry.noteNs||entry.note||'',noteEo:entry.noteEo||''};
         }
       }
     });
@@ -4734,7 +4836,7 @@ function clearPrivateSessionData(){
   window._donnesFichier=null;
   window._delMap={};
   try{ _visuCache={}; pendingPbnReads.clear(); pbnCacheMeta.clear(); clearDifficultySessionCache(); }catch(e){}
-  try{ donnes={}; resetLocalPbn(); }catch(e){}
+  try{ donnes={}; editorCompetition=false; resetLocalPbn(); }catch(e){}
   try{ visuDeals=[]; visuIdx=0; par63Cache=null; par63Generation++; }catch(e){}
 
   // Effacer aussi tout contenu privé déjà rendu dans le DOM. Ainsi, après retrait
