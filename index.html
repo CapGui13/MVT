@@ -1985,7 +1985,7 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   document.getElementById('field-paire-howell').style.display=isHowell?'':'none';
   const competition=donnesData.competition===true;
   document.getElementById('field-sens').style.display=isHowell?'none':'';
-  document.getElementById('field-table').style.display=isHowell&&!competition?'none':'';
+  document.getElementById('field-table').style.display=isHowell?'none':'';
   // Champ relais : uniquement Mitchell/Guéridon avec nombre impair de paires
   const impair=!isHowell&&mv!=='guerid'&&(nbPaires%2!==0);
   document.getElementById('field-relais').style.display=impair?'':'none';
@@ -2116,9 +2116,6 @@ function start(){
   if(competition){
     if(isHowell){if(!validHowellSeats(competitionHowellSeats)){err('e-howell-seats',1);return;}}
     else if(!seatsForSide(sens).includes(competitionSeat)){err('e-seat',1);return;}
-    const table=int('f-table');
-    if(table<1||table>N){document.getElementById('e-table').textContent='Choisir entre 1 et '+N;err('e-table',1);return;}
-    err('e-table',0);
   }
   if(isHowell){
     const P=int('f-paire-howell');
@@ -2136,7 +2133,7 @@ function start(){
     cfg={T,N,R,D,sens,mode,relaisLigne,impair,phantomSim};
     sim=buildSim(T,N,R,mode,sens);
   }
-  if(competition){cfg.competition=true;cfg.startTable=int('f-table');if(isHowell)cfg.seats={...competitionHowellSeats};else cfg.seat=competitionSeat;}
+  if(competition){cfg.competition=true;if(isHowell)cfg.seats={...competitionHowellSeats};else cfg.seat=competitionSeat;}
   tourActuel=0;
   saveState();
   goTo('s-jeu');

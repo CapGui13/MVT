@@ -335,3 +335,20 @@ assert.equal(seatApi.validHowellSeats({NS:'N',EO:'O'}),true);
 assert.equal(seatApi.validHowellSeats({NS:'N'}),false);
 assert.equal(seatApi.validHowellSeats({NS:'O',EO:'N'}),false);
 console.log('MVT competition player: single seat filtering passed.');
+
+// A Howell needs only its pair number and two selected seats; no starting table.
+{
+  const startSource=html.slice(html.indexOf('function start(){'),html.indexOf('function render(){',html.indexOf('function start(){')));
+  const startForTest=new Function('mode','donnesData','competitionHowellSeats','competitionSeat','sens','window','document','int','err','buildSim','saveState','goTo','render','validHowellSeats','seatsForSide','let cfg,sim,tourActuel;let relaisLigne="EO";'+startSource+'\nstart();return cfg;');
+  for(const mode of ['classique','heredia']){
+    const cfg=startForTest(mode,{competition:true},{NS:'S',EO:'O'},'', 'NS',{_nbPairesHowell:8},{getElementById(){return {};}},
+      id=>{if(id==='f-table')throw Error('Howell must not read the starting table');return {'f-tables':4,'f-tours':7,'f-dpt':3,'f-paire-howell':2}[id];},
+      ()=>{},()=>{throw Error('Howell must not simulate Mitchell');},()=>{},()=>{},()=>{},seatApi.validHowellSeats,side=>side==='NS'?['N','S']:['E','O']);
+    assert.equal(cfg.paireHowell,2);
+    assert.deepEqual(cfg.seats,{NS:'S',EO:'O'});
+    assert.equal(cfg.competition,true);
+    assert.equal(cfg.startTable,undefined);
+  }
+  assert.ok(html.includes("document.getElementById('field-table').style.display=isHowell?'none':'';"));
+  console.log('MVT Howell competition: starting table not required.');
+}
