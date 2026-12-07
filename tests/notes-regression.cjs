@@ -74,7 +74,7 @@ assert.ok(!northSouth(holding('AKJ6','Q82','43','T975','S')).includes('petit ver
 assert.ok(!northSouth(holding('AKJ6','T9875','43','Q2','S')).includes('petit vers VP'),
   'D: Dame seconde');
 assert.equal(northSouth(holding('643','QJT8','AK972','5','S')),
-  'petit vers 9P', 'D: jouer vers le 9');
+  '', 'D: pas de conseil petit vers le 9 face à D-V-10 (aucune levée supplémentaire garantie)');
 assert.ok(!northSouth(holding('643','5','AK972','QJT8','S')).includes('petit vers 9P'),
   'D: 9 dans le mauvais sens');
 assert.ok(!northSouth(holding('63','QJ87','AK942','T5','S')).includes('petit vers 9P'),
@@ -126,7 +126,8 @@ const context=vm.createContext({
 const sessionStart=html.indexOf('let donnes = {};');
 const sessionEnd=html.indexOf('let gameDate',sessionStart);
 const tableStart=html.indexOf('function buildTable()');
-const tableEnd=html.indexOf('// ─── Import PBN',tableStart);
+const tableEnd=html.indexOf('// ─── Import fichier',tableStart);
+assert.ok(sessionStart>=0 && sessionEnd>sessionStart && tableStart>=0 && tableEnd>tableStart, 'Cannot locate board editor');
 vm.runInContext(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(tableStart,tableEnd),context);
 for (const [data,expected] of [[{},36],[{36:{}},36],[{37:{}},37],[{40:{},date:'2026-01-01'},40]]) {
   vm.runInContext('donnes='+JSON.stringify(data)+';sessionBoardCount=36;buildTable()',context);
@@ -138,3 +139,45 @@ assert.equal(rows.length,80,'An extended session retains empty editor rows');
 vm.runInContext('donnes={};sessionBoardCount=36;buildTable()',context);
 assert.equal(rows.length,72,'New standard session returns to 36 rows');
 console.log('MVT board editor: standard and extended row counts passed.');
+
+ // Regression: mobile note rows must allow adding, editing and deleting notes without touching the PAR.
+assert.match(rows[1].innerHTML, /<details class="mobile-note-editor">/);
+assert.match(rows[1].innerHTML, /Ajouter une note/);
+assert.match(rows[1].innerHTML, /id="mobile-note-ns-1"/);
+assert.match(rows[1].innerHTML, /id="mobile-note-eo-1"/);
+assert.match(html, /#s-gen2\.compact-notes tr\.note-display-row\{display:table-row;\}/);
+const dataStart=html.indexOf('function getDonne(n)');
+const dataEnd=html.indexOf('// ─── Contract rendering',dataStart);
+const noteStart=html.indexOf('function escapeHtml(s)');
+const noteEnd=html.indexOf('// ─── Table',noteStart);
+assert.ok(dataStart>=0 && dataEnd>dataStart && noteStart>=0 && noteEnd>noteStart);
+const model={1:{ns:'3SA',eo:'',noteNs:'ancien',noteEo:''}};
+const preview={innerHTML:''};
+const classList={toggle(){}};
+const nodes={
+  'tr-1':{classList},
+  'noterow-1':{classList,querySelector(){return preview;}},
+  'note-ns-1':{id:'note-ns-1',value:'ancien'},
+  'note-eo-1':{id:'note-eo-1',value:''},
+  'mobile-note-ns-1':{id:'mobile-note-ns-1',value:'nouveau & <test>'},
+  'mobile-note-eo-1':{id:'mobile-note-eo-1',value:'EO'}
+};
+const edit=new Function('donnes','document',html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn editBoardNote;')(model,{getElementById:id=>nodes[id]});
+edit(1,'noteNs',nodes['mobile-note-ns-1']);
+assert.equal(model[1].noteNs,'nouveau & <test>');
+assert.equal(nodes['note-ns-1'].value,model[1].noteNs);
+assert.match(preview.innerHTML,/&amp; &lt;test&gt;/);
+edit(1,'noteEo',nodes['mobile-note-eo-1']);
+assert.equal(model[1].noteEo,'EO');
+for(const side of ['ns','eo']){
+  const input=nodes['mobile-note-'+side+'-1'];
+  input.value='';
+  edit(1,side==='ns'?'noteNs':'noteEo',input);
+}
+assert.equal(preview.innerHTML,'Ajouter une note');
+assert.equal(model[1].ns,'3SA');
+nodes['note-ns-1'].value='PC';
+edit(1,'noteNs',nodes['note-ns-1']);
+assert.equal(nodes['mobile-note-ns-1'].value,'PC');
+assert.equal(model[1].noteNs,'PC');
+console.log('MVT mobile note editor: add, edit, delete and desktop sync passed.');
