@@ -141,11 +141,14 @@ assert.equal(rows.length,72,'New standard session returns to 36 rows');
 console.log('MVT board editor: standard and extended row counts passed.');
 
  // Regression: mobile note rows must allow adding, editing and deleting notes without touching the PAR.
-assert.match(rows[1].innerHTML, /<details class="mobile-note-editor">/);
-assert.match(rows[1].innerHTML, /Ajouter une note/);
+assert.match(rows[1].innerHTML, /<details class="mobile-note-editor" ontoggle="syncMobileNoteOpen\(1,this\)">/);
+assert.match(rows[0].innerHTML, /class="mobile-note-add"[^>]*>\+<\/button>/);
+assert.ok(!rows[1].innerHTML.includes("Ajouter une note"));
+assert.ok(!rows[1].className.includes("has-note"));
 assert.match(rows[1].innerHTML, /id="mobile-note-ns-1"/);
 assert.match(rows[1].innerHTML, /id="mobile-note-eo-1"/);
-assert.match(html, /#s-gen2\.compact-notes tr\.note-display-row\{display:table-row;\}/);
+assert.match(html, /#s-gen2\.compact-notes tr\.note-display-row\.has-note,\s*#s-gen2\.compact-notes tr\.note-display-row\.note-open\{display:table-row;\}/);
+assert.match(html, /tr\.has-note \.mobile-note-add\{display:none;\}/);
 const dataStart=html.indexOf('function getDonne(n)');
 const dataEnd=html.indexOf('// ─── Contract rendering',dataStart);
 const noteStart=html.indexOf('function escapeHtml(s)');
@@ -153,16 +156,18 @@ const noteEnd=html.indexOf('// ─── Table',noteStart);
 assert.ok(dataStart>=0 && dataEnd>dataStart && noteStart>=0 && noteEnd>noteStart);
 const model={1:{ns:'3SA',eo:'',noteNs:'ancien',noteEo:''}};
 const preview={innerHTML:''};
-const classList={toggle(){}};
+const rowClasses=new Set(['has-note']), mainClasses=new Set(['has-note']);
+const classes=set=>({toggle(key,on){if(on)set.add(key);else set.delete(key);}});
+const details={open:false}; let focused=false;
 const nodes={
-  'tr-1':{classList},
-  'noterow-1':{classList,querySelector(){return preview;}},
+  'tr-1':{classList:classes(mainClasses)},
+  'noterow-1':{classList:classes(rowClasses),querySelector(selector){return selector==='details'?details:preview;}},
   'note-ns-1':{id:'note-ns-1',value:'ancien'},
   'note-eo-1':{id:'note-eo-1',value:''},
-  'mobile-note-ns-1':{id:'mobile-note-ns-1',value:'nouveau & <test>'},
+  'mobile-note-ns-1':{id:'mobile-note-ns-1',value:'nouveau & <test>',focus(){focused=true;}},
   'mobile-note-eo-1':{id:'mobile-note-eo-1',value:'EO'}
 };
-const edit=new Function('donnes','document',html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn editBoardNote;')(model,{getElementById:id=>nodes[id]});
+const {edit,open, syncOpen}=new Function('donnes','document',html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn {edit:editBoardNote,open:openMobileNote,syncOpen:syncMobileNoteOpen};')(model,{getElementById:id=>nodes[id]});
 edit(1,'noteNs',nodes['mobile-note-ns-1']);
 assert.equal(model[1].noteNs,'nouveau & <test>');
 assert.equal(nodes['note-ns-1'].value,model[1].noteNs);
@@ -174,7 +179,12 @@ for(const side of ['ns','eo']){
   input.value='';
   edit(1,side==='ns'?'noteNs':'noteEo',input);
 }
-assert.equal(preview.innerHTML,'Ajouter une note');
+assert.equal(preview.innerHTML,'Fermer');
+assert.ok(!rowClasses.has('has-note')&&!mainClasses.has('has-note'));
+let stopped=false;open(1,{stopPropagation(){stopped=true;}});
+assert.ok(stopped&&focused&&details.open&&rowClasses.has('note-open')&&mainClasses.has('note-open'));
+details.open=false;syncOpen(1,details);
+assert.ok(!rowClasses.has('note-open')&&!mainClasses.has('note-open'));
 assert.equal(model[1].ns,'3SA');
 nodes['note-ns-1'].value='PC';
 edit(1,'noteNs',nodes['note-ns-1']);
