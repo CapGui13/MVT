@@ -248,6 +248,7 @@
 #s-gen2 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:var(--r2);border:1px solid var(--border);}
 #s-gen2 table{width:100%;border-collapse:collapse;font-size:13px;}
 #s-gen2 thead th{background:var(--bg3);padding:8px 10px;text-align:center;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--text2);}
+#s-gen2 #board-table-head .board-num-heading{width:36px;text-align:center;}
 thead th:first-child{border-radius:var(--r2) 0 0 0}
 thead th:last-child{border-radius:0 var(--r2) 0 0}
 #s-gen2 tbody tr{border-top:1px solid var(--border);}
@@ -808,7 +809,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div class="table-wrap">
       <table id="main-table">
         <thead><tr id="board-table-head">
-          <th style="width:36px;text-align:center">#</th>
+          <th class="board-num-heading">#</th>
           <th>NS</th>
           <th>EO</th>
           <th id="th-note-ns">Note NS</th>
@@ -3273,7 +3274,7 @@ function editBoardNote(n, field, input){
 // ─── Table ────────────────────────────────────────────────────
 function buildTable() {
   const fields=noteFields(editorCompetition);
-  document.getElementById('board-table-head').innerHTML='<th style="width:36px;text-align:center">#</th><th>NS</th><th>EO</th>'+fields.map(f=>'<th class="seat-note-heading" id="th-note-'+noteSide(f)+'">Note '+f.slice(4).toUpperCase()+'</th>').join('');
+  document.getElementById('board-table-head').innerHTML='<th class="board-num-heading">#</th><th>NS</th><th>EO</th>'+fields.map(f=>'<th class="seat-note-heading" id="th-note-'+noteSide(f)+'">Note '+f.slice(4).toUpperCase()+'</th>').join('');
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
   for (let i = 1; i <= Math.max(sessionBoardCount,sessionBoardLimit(donnes)); i++) {
