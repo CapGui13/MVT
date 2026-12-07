@@ -1249,7 +1249,7 @@ function rememberSessionDirectory(files){
   if(!hasValidGhToken())return;
   const token=getToken();
   if(sessionDirectory.token!==token)clearSessionJsonCache();
-  const versions=new Map(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.json$/i.test(f.name)&&f.sha).map(f=>[f.name,f.sha]));
+  const versions=new Map(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&f.sha).map(f=>[f.name,f.sha]));
   sessionDirectory={token,at:Date.now(),versions};
   for(const [name,entry] of sessionJsonCache)if(versions.get(name)!==entry.sha)sessionJsonCache.delete(name);
 }
@@ -4505,7 +4505,7 @@ async function renameGroup(id,button=null){
     }catch(e){}
     if(Object.hasOwn(names,window._donnesFichier))window._donnesFichier=names[window._donnesFichier];
     if(sessionBase===group.base){sessionBase=next;showSessionName();}
-    try{_visuCache={};pendingPbnReads.clear();clearDifficultySessionCache();}catch(e){}
+    try{_visuCache={};pendingPbnReads.clear();pbnCacheMeta.clear();clearDifficultySessionCache();}catch(e){}
     for(const fname of Object.keys(names))forgetSessionJson(fname);
     if(loadedSessionRevision&&Object.hasOwn(names,loadedSessionRevision.fname))loadedSessionRevision.fname=names[loadedSessionRevision.fname];
     toast('✓ Séance renommée');
@@ -4708,7 +4708,7 @@ function clearPrivateSessionData(){
   donnesData={};
   window._donnesFichier=null;
   window._delMap={};
-  try{ _visuCache={}; pendingPbnReads.clear(); clearDifficultySessionCache(); }catch(e){}
+  try{ _visuCache={}; pendingPbnReads.clear(); pbnCacheMeta.clear(); clearDifficultySessionCache(); }catch(e){}
   try{ donnes={}; resetLocalPbn(); }catch(e){}
   try{ visuDeals=[]; visuIdx=0; par63Cache=null; par63Generation++; }catch(e){}
 
@@ -4825,24 +4825,26 @@ const vEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/
 let visuDeals = [], visuIdx = 0, visuSessionRows = {};
 
 let _visuCache = {};
-const pendingPbnReads=new Map();
+const pbnCacheMeta=new Map(),pendingPbnReads=new Map();
 function invalidateSessionPbn(fname){
   const key='gh:'+fname.replace(/\.json$/i,'.pbn');
-  delete _visuCache[key];pendingPbnReads.delete(key);
+  delete _visuCache[key];pbnCacheMeta.delete(key);pendingPbnReads.delete(key);
 }
 function readSessionPbn(fname){
   const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,token=getToken();
   if(!hasValidGhToken())return Promise.reject(new Error('Accès arbitre requis.'));
-  if(_visuCache[key])return Promise.resolve(_visuCache[key]);
+  const sha=currentSessionVersion(path),meta=pbnCacheMeta.get(key);
+  if(_visuCache[key]&&meta?.token===token&&(!sha||sha===meta.sha))return Promise.resolve(_visuCache[key]);
+  if(_visuCache[key])invalidateSessionPbn(fname);
   const pending=pendingPbnReads.get(key);
-  if(pending&&pending.token===token)return pending.promise;
-  const entry={token,promise:null};
-  entry.promise=ghReadTextFile(path).then(text=>{
+  if(pending&&pending.token===token&&(!sha||pending.sha===sha))return pending.promise;
+  const entry={token,sha,promise:null};let actualSha=null;
+  entry.promise=ghReadTextFile(path,'main',v=>actualSha=v).then(text=>{
     if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
     const deals=visuParsePBN(text);
-    _visuCache[key]=deals;
+    _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
     const keys=Object.keys(_visuCache);
-    if(keys.length>8)delete _visuCache[keys[0]];
+    if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
     return deals;
   }).finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
   pendingPbnReads.set(key,entry);
@@ -4850,7 +4852,8 @@ function readSessionPbn(fname){
 }
 function prefetchSessionPbn(fname){
   void prefetchSessionDifficulty(fname);
-  invalidateSessionPbn(fname);
+  const path=difficultyName(fname),key='gh:'+path,meta=pbnCacheMeta.get(key),sha=currentSessionVersion(path);
+  if(meta&&((sha&&meta.sha!==sha)||(!sha&&Date.now()-meta.at>120000)))invalidateSessionPbn(fname);
   return readSessionPbn(fname).catch(()=>null);
 }
 let par63Cache=null, par63Generation=0;
