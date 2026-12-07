@@ -22,7 +22,29 @@
   @keyframes mvtScreenEnter{from{opacity:0}to{opacity:1}}
   @media(prefers-reduced-motion:reduce){.screen.active{animation:none;}}
   /* La liste reste stable pendant la lecture. Seule la séance choisie indique une attente longue. */
-  .session-row-loading .option-main::after{content:" …";color:var(--text2);font-weight:400;}
+  :root{--motion-dialog:150ms;--motion-list:180ms}
+  @keyframes mvtSpin{to{transform:rotate(360deg)}}
+  .mvt-spinner,.session-row-loading .option-main::after,.mvt-busy::after{content:"";display:inline-block;width:12px;height:12px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:middle;margin-left:8px;animation:mvtSpin .8s linear infinite;flex-shrink:0;}
+  .session-row-loading .option-main::after{color:var(--text2);}
+  .mvt-busy{cursor:progress!important;}
+  .mvt-skeleton{min-height:64px;border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg2);display:grid;align-content:center;gap:8px;pointer-events:none;}
+  .mvt-skeleton span{height:8px;border-radius:5px;background:var(--bg4);width:65%;}
+  .mvt-skeleton span+span{width:85%;height:6px;opacity:.65;}
+  .mvt-progress{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);line-height:1.5;}
+  .mvt-progress:not([hidden])::before{content:"";display:block;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--border),var(--blue),var(--border));background-size:200% 100%;animation:mvtProgress 1.5s linear infinite;margin-bottom:8px;}
+  @keyframes mvtProgress{to{background-position:-200% 0}}
+  .mvt-dialog{border:1px solid var(--border);border-radius:16px;background:var(--bg2);color:var(--text);padding:20px;width:min(92vw,400px);max-height:85dvh;margin:auto;overflow:auto;inset:0;}
+  .mvt-dialog[open]{animation:mvtScreenEnter var(--motion-dialog) ease-out;}
+  .mvt-dialog::backdrop{background:rgba(0,0,0,.60);}
+  .mvt-dialog h2{font-size:16px;margin:0 0 10px;}
+  .mvt-dialog p{font-size:14px;color:var(--text2);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;}
+  .mvt-dialog input{width:100%;margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg3);color:var(--text);font:inherit;font-size:16px;}
+  .mvt-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;}
+  .mvt-dialog-actions button{padding:10px 15px;border:1px solid var(--border);border-radius:9px;font:inherit;cursor:pointer;background:var(--bg3);color:var(--text);}
+  .mvt-dialog-actions button:last-child{background:var(--text);color:var(--bg);}
+  .mvt-dialog-actions .danger{background:#991b1b!important;color:white!important;}
+  @media(prefers-reduced-motion:reduce){.mvt-spinner,.session-row-loading .option-main::after,.mvt-busy::after,.mvt-progress:not([hidden])::before,.mvt-dialog[open]{animation:none;}}
+
   #s-jeu{display:none;flex-direction:column}
   #s-jeu.active{display:flex;position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;bottom:0;padding:1.5rem 1rem;overflow:hidden;overscroll-behavior:none;background:var(--bg);}
   .header{display:flex;align-items:center;gap:12px;margin-bottom:1.5rem}
@@ -280,8 +302,11 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 #s-gen2 .stat-num{font-size:22px;font-weight:700;color:var(--text);letter-spacing:-.03em;line-height:1;}
 #s-gen2 .stat-label{font-size:10px;color:var(--text2);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-top:3px;}
 
-#s-gen2 .par-toast{position:fixed;top:1.5rem;left:50%;transform:translateX(-50%) translateY(-20px);background:var(--bg2);color:var(--text);border:1px solid var(--border2);border-radius:999px;padding:8px 16px;font-size:13px;font-weight:500;z-index:200;opacity:0;transition:all .25s;pointer-events:none;white-space:nowrap;}
-#s-gen2 .par-toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+.par-toast{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:50%;transform:translateX(-50%);background:var(--bg2);color:var(--text);border:1px solid var(--border2);border-radius:12px;padding:11px 16px;font-size:13px;font-weight:500;z-index:1500;opacity:0;transition:opacity 150ms ease;pointer-events:none;max-width:min(90vw,460px);width:max-content;overflow-wrap:anywhere;box-shadow:0 6px 24px #0002;}
+.par-toast.show{opacity:1;}
+.par-toast[data-kind="success"]{border-color:var(--ns);}
+.par-toast[data-kind="error"]{border-color:var(--eo);}
+@media(prefers-reduced-motion:reduce){.par-toast{transition:none;}}
 
 
 /* ── Visualiseur de donnes (s-visu) ── */
@@ -708,7 +733,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
       </div>
     </div>
     <input type="file" id="pbn-input" accept=".pbn,.PBN,.dup,.DUP,.dlm,.DLM" style="display:none" onchange="importPBN(this)"/>
-    <div id="manual-import-progress" role="status" aria-live="polite" style="color:var(--text2);font-size:12px;margin-bottom:8px;" hidden></div>
+    <div id="manual-import-progress" class="mvt-progress" role="status" aria-live="polite" style="color:var(--text2);font-size:12px;margin-bottom:8px;" hidden></div>
     <div class="table-wrap">
       <table id="main-table">
         <thead><tr>
@@ -722,13 +747,11 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
       </table>
     </div>
     <div class="par-bottom-bar">
-      <button class="par-btn par-btn-primary" style="background:#166534;color:#4ade80;white-space:nowrap;" onclick="publish()">↑ Publier</button>
+      <button id="mvt-publish-btn" class="par-btn par-btn-primary" style="background:#166534;color:#4ade80;white-space:nowrap;" onclick="publish()">↑ Publier</button>
     </div>
   </div>
 
     
-<div class="par-toast" id="par-toast"></div>
-
 </div>
 <dialog id="gmail-diagnostic" style="box-sizing:border-box;margin:auto;inset:0;width:min(92vw,460px);max-height:85vh;overflow:auto;background:var(--bg2);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:18px;">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
@@ -1511,7 +1534,7 @@ function goBack(){
   const prev=navHistory.pop();
   const target=document.getElementById(prev);
   target.classList.add('active');
-  if((prev==='s-liste-donnes' || prev==='s-gen2') && screenScrollPos[prev]!==undefined){
+  if((prev==='s-liste-donnes' || prev==='s-gen2' || prev==='s-delete' || prev==='s-tournoi') && screenScrollPos[prev]!==undefined){
     requestAnimationFrame(()=>window.scrollTo(0, screenScrollPos[prev]));
   }
   if(prev==='s-tournoi'){
@@ -2160,6 +2183,7 @@ document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTo
 
 async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
   if(!hasValidGhToken()){if(!silencieux)syncHomeToAccess();return;}
+  if(trigger?.getAttribute('aria-busy')==='true')return;
   const request=silencieux?null:beginSessionOpen('s-paires',fichier,trigger);
   try{
     const data=await ghReadJsonFile(fichier);
@@ -2187,7 +2211,7 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
     donnesData={};
     if(!silencieux){
       failSessionOpen(request);
-      alert('Impossible de charger '+fichier+' : '+e.message);
+      toast('✕ Impossible de charger '+fichier+' : '+e.message,'error');
       return;
     }
   }
@@ -2975,8 +2999,9 @@ function importPBN(input) {
 }
 
 // ─── Clear ────────────────────────────────────────────────────
-function clearAll() {
-  if (!confirm('Effacer toutes les donnes ?')) return;
+async function clearAll() {
+  if(pbnImportPending||publishRunning){toast('Traitement déjà en cours…');return;}
+  if (!await mvtDialog('Effacer les donnes','Effacer toutes les donnes de la séance ouverte ?', {ok:'Effacer',danger:true})) return;
   donnes = {};
   buildTable();
   toast('Données effacées');
@@ -2984,13 +3009,49 @@ function clearAll() {
 
 // ─── Toast ────────────────────────────────────────────────────
 let toastTimer;
-function toast(msg) {
-  const el = document.getElementById('par-toast');
-  if(!el) return;
-  el.textContent = msg;
+function toast(msg,kind){
+  const el=document.getElementById('par-toast');
+  if(!el)return;
+  kind=kind||(/^✓/.test(msg)?'success':/^✕|^Erreur|^Impossible/.test(msg)?'error':'info');
+  el.textContent=msg;el.dataset.kind=kind;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  toastTimer=setTimeout(()=>el.classList.remove('show'),kind==='error'?6500:3000);
+}
+function mvtBusy(button,label){
+  if(!button)return ()=>{};
+  const before=button.textContent,disabled=button.disabled;
+  button.disabled=true;button.setAttribute('aria-busy','true');button.classList.add('mvt-busy');
+  if(label)button.textContent=label;
+  return ()=>{button.textContent=before;button.disabled=disabled;button.removeAttribute('aria-busy');button.classList.remove('mvt-busy');};
+}
+function mvtDialog(title,message,{initial=null,ok='Confirmer',danger=false}={}){
+  const dialog=document.getElementById('mvt-dialog');
+  if(!dialog||typeof dialog.showModal!=='function'){
+    return Promise.resolve(initial!==null?prompt(message||title,initial):(confirm(message||title)?true:null));
+  }
+  if(dialog.open)return Promise.resolve(null);
+  const input=document.getElementById('mvt-dialog-input'),button=document.getElementById('mvt-dialog-ok');
+  document.getElementById('mvt-dialog-title').textContent=title;
+  document.getElementById('mvt-dialog-text').textContent=message;
+  input.hidden=initial===null;input.value=initial??'';
+  button.textContent=ok;button.classList.toggle('danger',danger);
+  dialog.returnValue='cancel';
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>resolve(dialog.returnValue==='ok'?(initial===null?true:input.value):null),{once:true});
+    dialog.showModal();
+    if(initial!==null){input.focus();input.select();}
+    else dialog.querySelector('button[value="cancel"]').focus();
+  });
+}
+function mvtSkeleton(list){
+  if(list.children.length)return;
+  list.innerHTML=Array.from({length:3},()=>'<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div>').join('');
+}
+function mvtListError(list,sub,message,retry){
+  sub.textContent=message;
+  const btn=document.createElement('button');btn.className='gen-btn-secondary';btn.textContent='Réessayer';btn.onclick=retry;sub.append(' ',btn);
+  if(list.querySelector('.mvt-skeleton'))list.replaceChildren();
 }
 
 // ─── PBN parsing ──────────────────────────────────────────────
@@ -3702,6 +3763,8 @@ async function publish(){
   if(pendingSessionOpen?.screen==='s-gen2'){toast('Chargement de la séance en cours…');return;}
   if(publishRunning){ toast('Publication déjà en cours…'); return; }
   publishRunning=true;
+  const publishButton=document.getElementById('mvt-publish-btn');
+  const releaseButton=mvtBusy(publishButton,'Publication…');
   try{
     // Si un PBN vient d'être choisi, attendre explicitement la fin de sa lecture.
     // C'est le garde-fou principal contre le couple JSON présent / PBN absent.
@@ -3739,10 +3802,12 @@ async function publish(){
     // Quand un PBN est disponible, l'envoyer AVANT le JSON. Ainsi une panne sur
     // l'upload PBN ne peut plus laisser derrière elle un nouveau JSON orphelin.
     if(hasLocalPbn){
+      if(publishButton)publishButton.textContent='Envoi du PBN…';
       const pbnResult = await ghUpload(pbnFname, pbnBytes, true);
       if(!pbnResult.ok){ toast(`✕ PBN : ${pbnResult.msg} — JSON non publié`); return; }
     }
 
+    if(publishButton)publishButton.textContent='Envoi du JSON…';
     const jsonResult = await ghUpload(jsonFname, jsonStr);
     if(!jsonResult.ok){
       toast(hasLocalPbn ? `✓ PBN publié, ✕ JSON : ${jsonResult.msg}` : `✕ JSON : ${jsonResult.msg}`);
@@ -3750,6 +3815,7 @@ async function publish(){
     }
 
     const expected = hasLocalPbn ? [jsonFname,pbnFname] : [jsonFname];
+    if(publishButton)publishButton.textContent='Vérification…';
     const verify = await ghVerifyFiles(expected);
     if(!verify.ok){
       toast('✕ Publication non confirmée : '+verify.msg);
@@ -3760,8 +3826,9 @@ async function publish(){
     else toast(`✓ ${jsonFname} publié et vérifié sur ${GH_OWNER}/${GH_REPO}`);
 
     try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
-  } finally {
-    publishRunning=false;
+  }catch(e){toast('✕ Publication : '+e.message,'error');}
+  finally {
+    publishRunning=false;releaseButton();
   }
 }
 
@@ -4047,12 +4114,14 @@ async function saveGmailSettings(change){
 }
 function setGmailImport(enabled){return saveGmailSettings({enabled:!!enabled});}
 function setGmailCompsOnly(enabled){return saveGmailSettings({compsOnly:!!enabled});}
+let deleteListGeneration=0;
 async function loadDeleteList(){
+  const generation=++deleteListGeneration;
   startGmailMonitor();
   void refreshGmailImport();
   const list=document.getElementById('delete-list');
   const sub=document.getElementById('delete-sub');
-  list.innerHTML='';
+  if(!list.children.length)mvtSkeleton(list);
   if(!hasValidGhToken()){
     sub.textContent='Accès arbitre requis.';
     syncHomeToAccess();
@@ -4060,16 +4129,18 @@ async function loadDeleteList(){
   }
   const {owner:user, repo}=getGhContext();
   const token=localStorage.getItem('gh_token')||'';
-  sub.textContent='Chargement…';
+  const valid=()=>generation===deleteListGeneration&&hasValidGhToken()&&localStorage.getItem('gh_token')===token;
+  sub.textContent=list.querySelector('.mvt-skeleton')?'Chargement…':'Actualisation…';
   try{
     const res=await fetch(`https://api.github.com/repos/${user}/${repo}/contents/`,
       {headers:{Accept:'application/vnd.github.v3+json',...(token?{Authorization:`token ${token}`}:{})}});
     if(!res.ok) throw new Error(`Erreur ${res.status}`);
     const files=await res.json();
+    if(!valid())return;
     const donneFiles=files
       .filter(f=>f.type==='file'&&isSessionFile(f.name))
       .sort((a,b)=>b.name.localeCompare(a.name));
-    if(!donneFiles.length){sub.textContent='Aucun fichier trouvé.';return;}
+    if(!donneFiles.length){sub.textContent='Aucun fichier trouvé.';list.replaceChildren();window._delMap={};return;}
     sub.textContent=donneFiles.length+' fichier(s) sur '+user+'/'+repo;
     const groups={};
     donneFiles.forEach(f=>{
@@ -4077,7 +4148,7 @@ async function loadDeleteList(){
       if(!groups[base])groups[base]=[];
       groups[base].push(f);
     });
-    window._delMap={};
+    const nextMap={};
     const today=new Date(); today.setHours(0,0,0,0);
     const entries=Object.entries(groups).map(([base,gfiles])=>{
       const iso=storedSessionIdentity(base).date;
@@ -4094,9 +4165,9 @@ async function loadDeleteList(){
       const jsonFile = gfiles.find(f => /\.json$/i.test(f.name));
       const pbnFile = gfiles.find(f => /\.pbn$/i.test(f.name));
       const fname = jsonFile ? jsonFile.name : null;
-      window._delMap['g'+i]={base,files:gfiles,token,user,repo,fname};
+      nextMap['g'+i]={base,files:gfiles,token,user,repo,fname};
       const downloadBtn = pbnFile
-        ? `<button onclick="event.stopPropagation();downloadPbn('g${i}')" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
+        ? `<button onclick="event.stopPropagation();downloadPbn('g${i}',this)" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
       html+=`<div id="dg${i}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)">
         <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
@@ -4110,9 +4181,12 @@ async function loadDeleteList(){
         </div>
       </div>`;
     });
-    list.innerHTML=html;
+    const before=list.querySelector('.mvt-skeleton')?null:list.innerHTML;
+    if(before!==html){list.innerHTML=html;}
+    window._delMap=nextMap;
   }catch(e){
-    sub.textContent='Erreur : '+e.message;
+    if(!valid())return;
+    mvtListError(list,sub,'Actualisation impossible : '+e.message,loadDeleteList);
   }
 }
 
@@ -4202,8 +4276,8 @@ async function renameGroup(id){
   const group=window._delMap?.[id];
   if(!group||sessionRenameBusy||!hasValidGhToken())return;
   const current=storedSessionIdentity(group.base).label;
-  const input=prompt('Nouveau nom de la séance :',current);
-  if(input===null||input.trim()===current)return;
+  const input=await mvtDialog('Renommer la séance','Nouveau nom de la séance :',{initial:current,ok:'Enregistrer'});
+  if(input===null||input.trim()===current||sessionRenameBusy||!hasValidGhToken()||getToken()!==group.token)return;
   let next;
   try{next=renamedSessionBase(group.base,input);}catch(e){alert(e.message);return;}
   if(next===group.base)return;
@@ -4234,11 +4308,13 @@ async function renameGroup(id){
   }finally{sessionRenameBusy=false;}
 }
 
-async function downloadPbn(id){
+async function downloadPbn(id,button=null){
   const g=window._delMap&&window._delMap[id];
   if(!g)return;
   const pbnFile=g.files.find(f=>/\.pbn$/i.test(f.name));
-  if(!pbnFile){ alert('Aucun fichier PBN pour cette séance.'); return; }
+  if(!pbnFile){ toast('Aucun fichier PBN pour cette séance.'); return; }
+  if(button?.disabled)return;
+  const release=mvtBusy(button);
   try{
     if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
     const bytes=await ghReadFileBytes(pbnFile.name);
@@ -4247,10 +4323,11 @@ async function downloadPbn(id){
     const a=document.createElement('a');
     a.href=url; a.download=pbnFile.name;
     document.body.appendChild(a); a.click(); a.remove();
+    toast('✓ Téléchargement lancé');
     setTimeout(()=>URL.revokeObjectURL(url), 1000);
   }catch(e){
-    alert('Erreur lors du téléchargement : '+e.message);
-  }
+    toast('✕ Téléchargement : '+e.message,'error');
+  }finally{release();}
 }
 
 async function delGroup(id){
@@ -4258,9 +4335,12 @@ async function delGroup(id){
   if(!g)return;
   const{files,token,user,repo}=g;
   if(!token || !hasValidGhToken()){alert('Accès arbitre requis.');return;}
-  if(!confirm('Supprimer '+files.map(f=>f.name).join(' et ')+' ?'))return;
+  if(!await mvtDialog('Supprimer la séance',files.map(f=>f.name).join('\n')+'\nCette action est irréversible.',{ok:'Supprimer',danger:true}))return;
+  if(!hasValidGhToken()||getToken()!==token)return;
   const el=document.getElementById('dg'+id.slice(1));
-  if(el)el.style.opacity='0.4';
+  if(el?.getAttribute('aria-busy')==='true')return;
+  const originalOpacity=el?.style.opacity||'';
+  if(el){el.setAttribute('aria-busy','true');el.style.opacity='0.4';el.classList.add('session-row-loading');}
   let ok=true;
   for(const f of files){
     try{
@@ -4273,12 +4353,14 @@ async function delGroup(id){
     }catch(e){ok=false;}
   }
   if(ok){
-    document.getElementById('dg'+id.slice(1))?.remove();
-    delete window._delMap[id];
+    if(el){if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate){await el.animate([{opacity:.4},{opacity:0}],{duration:180}).finished.catch(()=>{});}el.remove();}
+    if(window._delMap[id]===g)delete window._delMap[id];
+    toast('✓ Séance supprimée');
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
   }else{
-    if(el)el.style.opacity='1';
-    alert('Erreur lors de la suppression.');
+    if(el){el.style.opacity=originalOpacity;el.removeAttribute('aria-busy');el.classList.remove('session-row-loading');}
+    toast('✕ Suppression incomplète. Liste actualisée.','error');
+    await loadDeleteList();
   }
 }
 
@@ -4297,7 +4379,7 @@ function openGen2Fresh(){
 
 async function openGen2FromFile(id,trigger=null){
   const g=window._delMap&&window._delMap[id];
-  if(!g||!g.fname)return;
+  if(!g||!g.fname||trigger?.getAttribute('aria-busy')==='true')return;
   if(!hasValidGhToken()){syncHomeToAccess();return;}
   const request=beginSessionOpen('s-gen2',g.fname,trigger);
   try{
@@ -4329,7 +4411,7 @@ async function openGen2FromFile(id,trigger=null){
     completeSessionOpen(request);
   }catch(e){
     if(!failSessionOpen(request))return;
-    alert('Impossible de charger '+g.fname+' : '+e.message);
+    toast('✕ Impossible de charger '+g.fname+' : '+e.message,'error');
   }
 }
 
@@ -4385,6 +4467,8 @@ async function saveModalToken(){
 }
 function clearPrivateSessionData(){
   try{cancelSessionOpen();}catch(e){}
+  try{deleteListGeneration++;}catch(e){}
+  try{document.getElementById('mvt-dialog')?.close('cancel');}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
@@ -4543,6 +4627,9 @@ async function openVisu(boardNum) {
   const isCurrent=()=>parGeneration===par63Generation && window._donnesFichier===fname && hasValidGhToken() && getToken()===visuToken && document.getElementById('s-visu').classList.contains('active');
   goTo('s-visu');
   if(!isCurrent())return;
+  document.getElementById('visu-prev').disabled=true;
+  document.getElementById('visu-next').disabled=true;
+  document.getElementById('visu-ctr').textContent='';
 
   try {
     if(fname) {
@@ -4554,7 +4641,7 @@ async function openVisu(boardNum) {
         visuDeals = _visuCache[cacheKey];
       } else {
         if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
-        document.getElementById('visu-content').innerHTML = '<div style="color:var(--text2);text-align:center;padding:2rem;">Chargement…</div>';
+        document.getElementById('visu-content').innerHTML = '<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div><div style="color:var(--text2);text-align:center;padding:1rem;" role="status">Chargement des donnes…</div>';
         const text = await ghReadTextFile(pbnFname);
         if(!isCurrent())return;
         visuDeals = visuParsePBN(text);
@@ -4564,7 +4651,7 @@ async function openVisu(boardNum) {
       // Cas "PAR des donnes" : PBN importé localement depuis le PC, déjà en mémoire
       visuDeals = visuParsePBN(pbnFile);
     } else {
-      alert('Fichier PBN introuvable.');
+      document.getElementById('visu-content').textContent='Fichier PBN introuvable.';
       return;
     }
     if(!visuDeals.length){ document.getElementById('visu-content').innerHTML = '<div style="color:#f87171;text-align:center;padding:2rem;">Aucune donne trouvée dans le PBN.</div>'; return; }
@@ -4589,7 +4676,9 @@ async function openVisu(boardNum) {
     const msg = missingPbn
       ? `PBN correspondant absent sur GitHub (${expectedPbnFname}).`
       : `Erreur : ${e.message}`;
-    document.getElementById('visu-content').innerHTML = `<div style="color:#f87171;text-align:center;padding:2rem;">${vEsc(msg)}</div>`;
+    const content=document.getElementById('visu-content');
+    content.innerHTML = `<div style="color:var(--eo);text-align:center;padding:1rem;">${vEsc(msg)}</div>`;
+    const retry=document.createElement('button');retry.className='btn-go';retry.textContent='Réessayer';retry.onclick=()=>openVisu(boardNum);content.appendChild(retry);
   }
 }
 
@@ -4813,5 +4902,14 @@ installMvtPressFeedback(document,window);
     </div>
   </div>
 </div>
+<div class="par-toast" id="par-toast" role="status" aria-live="polite"></div>
+<dialog id="mvt-dialog" class="mvt-dialog" aria-labelledby="mvt-dialog-title">
+  <form method="dialog">
+    <h2 id="mvt-dialog-title"></h2>
+    <p id="mvt-dialog-text"></p>
+    <input id="mvt-dialog-input" type="text" aria-label="Nouveau nom" hidden autocomplete="off">
+    <div class="mvt-dialog-actions"><button value="cancel">Annuler</button><button id="mvt-dialog-ok" value="ok">Confirmer</button></div>
+  </form>
+</dialog>
 </body>
 </html>
