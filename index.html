@@ -16,18 +16,13 @@
   body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;background:var(--bg);color:var(--text);min-height:100dvh;padding-bottom:env(safe-area-inset-bottom);touch-action:manipulation;-webkit-user-select:none;user-select:none;}
   .wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}
   .screen{display:none}
-  /* Fondu court, sans déplacement ni passage par un écran invisible. */
-  .screen.active{display:block;animation:mvtScreenEnter 120ms ease-out;}
-  @keyframes mvtScreenEnter{from{opacity:.76}to{opacity:1}}
-  /* Importer : apparition progressive de la page, sans translation ni temporisation JS. */
-  #s-gen2.active.import-enter{animation:mvtImportEnter 300ms ease-out;}
-  @keyframes mvtImportEnter{from{opacity:0}to{opacity:1}}
-  @media(prefers-reduced-motion:reduce){.screen.active,#s-gen2.active.import-enter{animation:none;}}
+  /* Même fondu que celui validé sur Importer, uniquement à l'activation d'un écran.
+     Les rendus des tours et des donnes à l'intérieur d'un écran restent instantanés. */
+  .screen.active{display:block;animation:mvtScreenEnter 300ms ease-out;}
+  @keyframes mvtScreenEnter{from{opacity:0}to{opacity:1}}
+  @media(prefers-reduced-motion:reduce){.screen.active{animation:none;}}
   /* La liste reste stable pendant la lecture. Seule la séance choisie indique une attente longue. */
   .session-row-loading .option-main::after{content:" …";color:var(--text2);font-weight:400;}
-  html.mvt-session-crossfade .screen.active{animation:none;}
-  html.mvt-session-crossfade::view-transition-old(root),
-  html.mvt-session-crossfade::view-transition-new(root){animation-duration:180ms;animation-timing-function:ease-in-out;}
   #s-jeu{display:none;flex-direction:column}
   #s-jeu.active{display:flex;position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;bottom:0;padding:1.5rem 1rem;overflow:hidden;overscroll-behavior:none;background:var(--bg);}
   .header{display:flex;align-items:center;gap:12px;margin-bottom:1.5rem}
@@ -1433,7 +1428,6 @@ function showScreen(to, from){
 
 // Un chargement ne peut plus réinjecter ses données après Retour ou changement de séance.
 let pendingSessionOpen=null;
-let sessionCrossfade=null;
 const SESSION_LOADING_THRESHOLD=450;
 function cancelSessionOpen(){
   const request=pendingSessionOpen;
@@ -1443,15 +1437,7 @@ function cancelSessionOpen(){
   request.trigger?.classList.remove('session-row-loading');
   request.trigger?.removeAttribute('aria-busy');
 }
-function stopSessionCrossfade(){
-  if(!sessionCrossfade)return;
-  const previous=sessionCrossfade;
-  sessionCrossfade=null;
-  previous.skipTransition();
-  document.documentElement.classList.remove('mvt-session-crossfade');
-}
 function beginSessionOpen(screenId,filename,trigger=null){
-  stopSessionCrossfade();
   cancelSessionOpen();
   const origin=appScreens.find(id=>document.getElementById(id)?.classList.contains('active'));
   const request={origin,screen:screenId,token:(localStorage.getItem('gh_token')||'').trim(),trigger,timer:null};
@@ -1469,24 +1455,8 @@ function sessionOpenIsCurrent(request){
 }
 function completeSessionOpen(request){
   if(!sessionOpenIsCurrent(request))return;
-  const navigate=()=>{
-    if(!sessionOpenIsCurrent(request))return;
-    cancelSessionOpen();
-    goTo(request.screen);
-  };
-  if(typeof document.startViewTransition!=='function'||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
-    navigate();return;
-  }
-  // Deux captures de vrais écrans : aucun fondu du contenu en cours de chargement.
-  const root=document.documentElement;
-  root.classList.add('mvt-session-crossfade');
-  try{
-    const transition=document.startViewTransition(navigate);
-    sessionCrossfade=transition;
-    transition.finished.catch(()=>{}).finally(()=>{
-      if(sessionCrossfade===transition){sessionCrossfade=null;root.classList.remove('mvt-session-crossfade');}
-    });
-  }catch(e){root.classList.remove('mvt-session-crossfade');navigate();}
+  cancelSessionOpen();
+  goTo(request.screen);
 }
 function failSessionOpen(request){
   if(!sessionOpenIsCurrent(request))return false;
@@ -1517,31 +1487,29 @@ function syncHomeToAccess(){
   }
 }
 
-function goTo(to, entry=''){
+function goTo(to){
   // Sans token valide, l'utilisateur reste sur l'écran public d'information.
   if(refereeScreens.has(to) && !hasValidGhToken()){ syncHomeToAccess(); return; }
-  if(pendingSessionOpen){cancelSessionOpen();stopSessionCrossfade();}
+  if(pendingSessionOpen)cancelSessionOpen();
   const screens=appScreens;
   const current=screens.find(s=>document.getElementById(s).classList.contains('active'));
+  if(current===to)return;
   if(current){
     screenScrollPos[current]=window.scrollY;
     navHistory.push(current);
     document.getElementById(current).classList.remove('active');
   }
   const target=document.getElementById(to);
-  target.classList.toggle('import-enter',to==='s-gen2'&&entry==='import');
   target.classList.add('active');
 }
 
 function goBack(){
   cancelSessionOpen();
-  stopSessionCrossfade();
   if(!navHistory.length) return;
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
   const prev=navHistory.pop();
   const target=document.getElementById(prev);
-  target.classList.remove('import-enter');
   target.classList.add('active');
   if((prev==='s-liste-donnes' || prev==='s-gen2') && screenScrollPos[prev]!==undefined){
     requestAnimationFrame(()=>window.scrollTo(0, screenScrollPos[prev]));
@@ -4317,7 +4285,6 @@ async function delGroup(id){
 function openGen2Fresh(){
   if(!hasValidGhToken()) return;
   cancelSessionOpen();
-  stopSessionCrossfade();
   donnes={};
   resetLocalPbn();
   window._donnesFichier=null;
@@ -4325,7 +4292,7 @@ function openGen2Fresh(){
   document.getElementById('s-gen2').classList.remove('compact-notes');
   buildTable();
   updateTokenIndicator();
-  goTo('s-gen2','import');
+  goTo('s-gen2');
 }
 
 async function openGen2FromFile(id,trigger=null){
@@ -4417,7 +4384,7 @@ async function saveModalToken(){
   closeTokenModal();
 }
 function clearPrivateSessionData(){
-  try{cancelSessionOpen();stopSessionCrossfade();}catch(e){}
+  try{cancelSessionOpen();}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
