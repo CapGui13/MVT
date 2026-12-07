@@ -263,7 +263,15 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
 @media (max-width:600px){
   #s-gen2.compact-notes tr.note-display-row.has-note,
   #s-gen2.compact-notes tr.note-display-row.note-open{display:table-row;}
-  #s-gen2.compact-notes tbody td.num-cell{position:relative;padding-right:30px;min-width:60px;}
+  /* Le contenu déplié ne doit jamais redimensionner les colonnes ni créer
+     un conteneur de scroll horizontal lors du focus d'un textarea. */
+  #s-gen2.compact-notes .table-wrap{overflow:hidden;overflow:clip;overflow-anchor:none;}
+  #s-gen2.compact-notes table{table-layout:fixed;}
+  #s-gen2.compact-notes #board-table-head th:first-child{width:64px;box-sizing:border-box;}
+  #s-gen2.compact-notes tbody td.num-cell{position:relative;padding-right:30px;min-width:0;}
+  #s-gen2.compact-notes .ce{min-width:0;box-sizing:border-box;}
+  #s-gen2.compact-notes .mobile-note-fields label{min-width:0;}
+  #s-gen2.compact-notes .mobile-note-fields textarea{font-size:16px;-webkit-user-select:text;user-select:text;}
   #s-gen2.compact-notes .mobile-note-add{display:inline-flex;position:absolute;right:2px;top:50%;transform:translateY(-50%);align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
   #s-gen2.compact-notes tr.has-note .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-open .mobile-note-add{display:none;}
@@ -3072,7 +3080,7 @@ function scheduleMobileNoteScroll(n,details){
   const media=window.matchMedia('(max-width:600px)');
   const viewport=window.visualViewport;
   const opened=details.open;
-  if(!screen?.classList.contains('compact-notes') || !media.matches) return;
+  if(!opened || !screen?.classList.contains('compact-notes') || !media.matches) return;
   let frame=0,timer=0,expiry=0,scrolling=false;
   const stop=()=>{
     if(scrolling) window.scrollTo({top:window.scrollY,behavior:'instant'});
@@ -3085,7 +3093,7 @@ function scheduleMobileNoteScroll(n,details){
     viewport?.removeEventListener('resize',queue);
     window.removeEventListener('pointerdown',stop);
     window.removeEventListener('wheel',stop);
-    if(mobileNoteScrollJob===cleanup) mobileNoteScrollJob=null;
+    if(mobileNoteScrollJob===stop) mobileNoteScrollJob=null;
   };
   const adjust=()=>{
     if(!details.isConnected || details.open!==opened || !screen.classList.contains('active') ||
@@ -3113,17 +3121,16 @@ function scheduleMobileNoteScroll(n,details){
       expiry=setTimeout(cleanup,450);
     }else cleanup();
   };
-  // Après le repli, attendre la stabilisation éventuelle du clavier.
-  // Une seule correction de scroll, jamais une succession de corrections.
+  // Seulement à l'ouverture, une fois la hauteur finale atteinte.
+  // Aucun repositionnement au repli ou pendant la saisie.
   function queue(){
     clearTimeout(timer);
     cancelAnimationFrame(frame);
-    timer=setTimeout(()=>{frame=requestAnimationFrame(adjust);},opened?0:140);
+    timer=setTimeout(()=>{frame=requestAnimationFrame(adjust);},0);
   }
-  mobileNoteScrollJob=cleanup;
+  mobileNoteScrollJob=stop;
   window.addEventListener('pointerdown',stop,{passive:true});
   window.addEventListener('wheel',stop,{passive:true});
-  if(!opened) viewport?.addEventListener('resize',queue);
   expiry=setTimeout(cleanup,1200);
   queue();
 }
@@ -3188,21 +3195,31 @@ function toggleMobileNote(n,event){
 // On sélectionne donc aussi lors du clic initial, mais jamais lors d'un second clic.
 const mobileNoteFirstTouch=new WeakSet();
 function selectMobileNoteText(input){
-  input.select();
-  input.setSelectionRange(0,input.value.length);
+  // setSelectionRange ne déclenche pas une seconde prise de focus.
+  if(input.selectionStart!==0 || input.selectionEnd!==input.value.length)
+    input.setSelectionRange(0,input.value.length);
 }
 function onMobileNotePointerDown(input){
+  cancelMobileNoteScroll();
   if(document.activeElement!==input) mobileNoteFirstTouch.add(input);
   else mobileNoteFirstTouch.delete(input);
 }
+function onMobileNoteMouseDown(input,event){
+  // Intercepter uniquement le premier focus implicite : il ferait défiler la page.
+  // Le clic suivant, dans le geste utilisateur, déclenche le clavier.
+  if(document.activeElement!==input && event.button===0){
+    mobileNoteFirstTouch.add(input);
+    event.preventDefault();
+  }
+}
 function onMobileNoteFocus(input){
-  // Le navigateur seul gère le champ et le clavier, sans scroll concurrent.
   cancelMobileNoteScroll();
   selectMobileNoteText(input);
 }
 function onMobileNoteClick(input){
   if(!mobileNoteFirstTouch.has(input)) return;
   mobileNoteFirstTouch.delete(input);
+  if(document.activeElement!==input) input.focus({preventScroll:true});
   if(document.activeElement===input) selectMobileNoteText(input);
 }
 function openMobileNote(n,event){
@@ -3281,7 +3298,7 @@ function buildTable() {
     noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor" ontoggle="syncMobileNoteOpen(${i},this)">
       <summary onclick="toggleMobileNote(${i},event)"><span class="mobile-note-preview">${renderEditorNotes(d) || 'Fermer'}</span></summary>
       <div class="mobile-note-motion"><div class="mobile-note-fields">
-        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onpointerdown="onMobileNotePointerDown(this)" onpointercancel="mobileNoteFirstTouch.delete(this)" onfocus="onMobileNoteFocus(this)" onclick="onMobileNoteClick(this)" onkeydown="onMobileNoteKeydown(${i},event)" onblur="onMobileNoteBlur(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
+        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onpointerdown="onMobileNotePointerDown(this)" onmousedown="onMobileNoteMouseDown(this,event)" onpointercancel="mobileNoteFirstTouch.delete(this)" onfocus="onMobileNoteFocus(this)" onclick="onMobileNoteClick(this)" onkeydown="onMobileNoteKeydown(${i},event)" onblur="onMobileNoteBlur(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
       </div></div>
     </details></td>`;
     tbody.appendChild(noteTr);
