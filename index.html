@@ -270,7 +270,7 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
   #s-gen2.compact-notes tr.note-display-row td{padding:0 10px 6px;font-style:normal;}
   #s-gen2 .mobile-note-editor summary{cursor:pointer;min-height:32px;padding:7px 0;line-height:1.4;overflow-wrap:anywhere;}
   #s-gen2 .mobile-note-editor summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
-  #s-gen2 .mobile-note-fields{display:grid;gap:8px;padding:4px 0 8px;}
+  #s-gen2 .mobile-note-fields{display:grid;gap:8px;padding:4px 0 8px;box-sizing:border-box;}
   #s-gen2 .mobile-note-fields label{display:grid;gap:4px;font-weight:600;}
   #s-gen2 .mobile-note-fields textarea{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:54px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--bg3);color:var(--text);font:inherit;font-size:16px;resize:vertical;}
   #s-gen2 .mobile-note-fields .col-ns{color:var(--ns);}
@@ -3049,101 +3049,143 @@ function syncNoteRow(n){
 }
 
 // Défilement contextuel réservé à l'éditeur compact des notes.
-let mobileNoteScrollJob = null;
+// Ne jamais concurrencer le repositionnement natif du clavier.
+let mobileNoteScrollJob=null;
+const mobileNoteAnimations=new WeakMap();
 function cancelMobileNoteScroll(){
   if(mobileNoteScrollJob) mobileNoteScrollJob();
 }
-function scheduleMobileNoteScroll(n, details){
+function scheduleMobileNoteScroll(n,details){
   cancelMobileNoteScroll();
-  const screen = document.getElementById('s-gen2');
-  const media = window.matchMedia('(max-width:600px)');
-  const viewport = window.visualViewport;
-  const opened = details.open;
+  const screen=document.getElementById('s-gen2');
+  const media=window.matchMedia('(max-width:600px)');
+  const viewport=window.visualViewport;
+  const opened=details.open;
   if(!screen?.classList.contains('compact-notes') || !media.matches) return;
-  let frame=0, debounce=0, end=0;
+  let frame=0,timer=0,expiry=0,scrolling=false;
+  const stop=()=>{
+    if(scrolling) window.scrollTo({top:window.scrollY,behavior:'instant'});
+    cleanup();
+  };
   const cleanup=()=>{
     cancelAnimationFrame(frame);
-    clearTimeout(debounce);
-    clearTimeout(end);
-    viewport?.removeEventListener('resize', onResize);
-    window.removeEventListener('touchstart', cleanup);
-    window.removeEventListener('wheel', cleanup);
+    clearTimeout(timer);
+    clearTimeout(expiry);
+    viewport?.removeEventListener('resize',queue);
+    window.removeEventListener('pointerdown',stop);
+    window.removeEventListener('wheel',stop);
     if(mobileNoteScrollJob===cleanup) mobileNoteScrollJob=null;
   };
   const adjust=()=>{
     if(!details.isConnected || details.open!==opened || !screen.classList.contains('active') ||
-       !screen.classList.contains('compact-notes') || !media.matches){cleanup();return;}
+       !screen.classList.contains('compact-notes') || !media.matches ||
+       document.activeElement?.matches('textarea,input,[contenteditable="true"]')){
+      cleanup();return;
+    }
     const mainRow=document.getElementById('tr-'+n);
-    if(!mainRow) return;
-    // Le visualViewport exclut le clavier sur iOS et Android.
+    if(!mainRow){cleanup();return;}
     const top=(viewport?.offsetTop||0)+12;
     const bottom=(viewport?.offsetTop||0)+(viewport?.height||window.innerHeight)-16;
-    if(bottom<=top) return;
+    if(bottom<=top){cleanup();return;}
     let rect=(opened?details:mainRow).getBoundingClientRect();
-    const available=bottom-top;
-    if(opened && rect.height>available){
-      const focused=document.activeElement;
-      // Avec le clavier, privilégier le champ utilisé ; sinon le début du formulaire.
-      if(focused?.matches('textarea') && details.contains(focused)){
-        rect=focused.closest('label').getBoundingClientRect();
-      }else{
-        rect=details.querySelector('summary').getBoundingClientRect();
-      }
+    if(opened && rect.height>bottom-top){
+      rect=details.querySelector('summary').getBoundingClientRect();
     }
     let delta=0;
-    if(rect.height>available || rect.top<top) delta=rect.top-top;
+    if(rect.top<top || rect.height>bottom-top) delta=rect.top-top;
     else if(rect.bottom>bottom) delta=rect.bottom-bottom;
+    viewport?.removeEventListener('resize',queue);
     if(Math.abs(delta)>2){
+      scrolling=true;
       window.scrollBy({top:delta,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
-    }
+      clearTimeout(expiry);
+      expiry=setTimeout(cleanup,450);
+    }else cleanup();
   };
-  const queue=()=>{
+  // Après le repli, attendre la stabilisation éventuelle du clavier.
+  // Une seule correction de scroll, jamais une succession de corrections.
+  function queue(){
+    clearTimeout(timer);
     cancelAnimationFrame(frame);
-    frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(adjust);});
-  };
-  const onResize=()=>{clearTimeout(debounce);debounce=setTimeout(queue,90);};
-  mobileNoteScrollJob=cleanup;
-  viewport?.addEventListener('resize',onResize);
-  window.addEventListener('touchstart',cleanup,{passive:true});
-  window.addEventListener('wheel',cleanup,{passive:true});
-  queue();
-  // Laisser au clavier virtuel le temps de finir sa transition, sans surveiller en permanence.
-  end=setTimeout(cleanup,1000);
-}
-function syncMobileNoteOpen(n, details){
-  const row = document.getElementById('noterow-'+n);
-  const mainRow = document.getElementById('tr-'+n);
-  const changed=!!row && row.classList.contains('note-open')!==details.open;
-  if(row) row.classList.toggle('note-open', details.open);
-  if(mainRow) mainRow.classList.toggle('note-open', details.open);
-  if(changed) scheduleMobileNoteScroll(n,details);
-}
-function onMobileNoteFocus(n,event){
-  const details=event.target.closest('details');
-  if(details?.open) scheduleMobileNoteScroll(n,details);
-}
-function openMobileNote(n, event){
-  event.stopPropagation();
-  const row = document.getElementById('noterow-'+n);
-  if(!row) return;
-  const details = row.querySelector('details');
-  if(!details) return;
-  details.open = true;
-  syncMobileNoteOpen(n, details);
-  document.getElementById('mobile-note-'+(editorCompetition?'n':'ns')+'-'+n)?.focus({preventScroll:true});
-}
-
-function validateMobileNote(n){
-  const row = document.getElementById('noterow-'+n);
-  const details = row?.querySelector('details');
-  if(!details || !details.open) return;
-  for(const field of noteFields(editorCompetition)){
-    const input = document.getElementById('mobile-note-'+noteSide(field)+'-'+n);
-    if(input) editBoardNote(n, field, input);
+    timer=setTimeout(()=>{frame=requestAnimationFrame(adjust);},opened?0:140);
   }
-  details.open = false;
-  if(details.contains(document.activeElement)) document.activeElement.blur();
-  syncMobileNoteOpen(n, details);
+  mobileNoteScrollJob=cleanup;
+  window.addEventListener('pointerdown',stop,{passive:true});
+  window.addEventListener('wheel',stop,{passive:true});
+  if(!opened) viewport?.addEventListener('resize',queue);
+  expiry=setTimeout(cleanup,1200);
+  queue();
+}
+function syncMobileNoteOpen(n,details){
+  const row=document.getElementById('noterow-'+n);
+  const mainRow=document.getElementById('tr-'+n);
+  if(row) row.classList.toggle('note-open',details.open);
+  if(mainRow) mainRow.classList.toggle('note-open',details.open);
+}
+function animateMobileNote(n,details,open){
+  cancelMobileNoteScroll();
+  const fields=details.querySelector('.mobile-note-fields');
+  if(!fields) return;
+  const prior=mobileNoteAnimations.get(details);
+  if(prior?.open===open || (!prior && details.open===open)) return;
+  const from=details.open?fields.getBoundingClientRect().height:0;
+  if(prior){prior.animation.cancel();mobileNoteAnimations.delete(details);}
+  if(open){
+    details.open=true;
+    syncMobileNoteOpen(n,details);
+  }else if(fields.contains(document.activeElement)){
+    document.activeElement.blur();
+  }
+  const to=open?fields.getBoundingClientRect().height:0;
+  const finish=()=>{
+    details.open=open;
+    syncMobileNoteOpen(n,details);
+    scheduleMobileNoteScroll(n,details);
+  };
+  if(!fields.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    finish();return;
+  }
+  const style=getComputedStyle(fields);
+  const fullTop=style.paddingTop, fullBottom=style.paddingBottom;
+  const animation=fields.animate([
+    {height:from+'px',paddingTop:from===0?'0px':fullTop,paddingBottom:from===0?'0px':fullBottom,opacity:from===0?0:1,overflow:'hidden'},
+    {height:to+'px',paddingTop:open?fullTop:'0px',paddingBottom:open?fullBottom:'0px',opacity:open?1:0,overflow:'hidden'}
+  ],{duration:220,easing:'cubic-bezier(.2,.7,.25,1)',fill:'both'});
+  const job={animation,open};
+  mobileNoteAnimations.set(details,job);
+  animation.onfinish=()=>{
+    if(mobileNoteAnimations.get(details)!==job) return;
+    mobileNoteAnimations.delete(details);
+    details.open=open;
+    animation.cancel();
+    finish();
+  };
+}
+function toggleMobileNote(n,event){
+  event.preventDefault();
+  const details=event.currentTarget.closest('details');
+  if(!details) return;
+  const target=!(mobileNoteAnimations.get(details)?.open??details.open);
+  if(target) animateMobileNote(n,details,true);
+  else validateMobileNote(n);
+}
+function onMobileNoteFocus(){
+  // Le navigateur seul gère le champ et le clavier, sans scroll concurrent.
+  cancelMobileNoteScroll();
+}
+function openMobileNote(n,event){
+  event.stopPropagation();
+  const details=document.getElementById('noterow-'+n)?.querySelector('details');
+  if(details) animateMobileNote(n,details,true);
+}
+function validateMobileNote(n){
+  const details=document.getElementById('noterow-'+n)?.querySelector('details');
+  if(!details || !details.open || mobileNoteAnimations.get(details)?.open===false) return;
+  for(const field of noteFields(editorCompetition)){
+    const input=document.getElementById('mobile-note-'+noteSide(field)+'-'+n);
+    if(input) editBoardNote(n,field,input);
+  }
+  animateMobileNote(n,details,false);
 }
 // La coche native iOS masque le clavier en retirant le focus, sans événement Enter.
 function onMobileNoteBlur(n,event){
@@ -3204,9 +3246,9 @@ function buildTable() {
     noteTr.className = 'note-display-row' + (renderEditorNotes(d) ? ' has-note' : '');
     noteTr.id = 'noterow-' + i;
     noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor" ontoggle="syncMobileNoteOpen(${i},this)">
-      <summary><span class="mobile-note-preview">${renderEditorNotes(d) || 'Fermer'}</span></summary>
+      <summary onclick="toggleMobileNote(${i},event)"><span class="mobile-note-preview">${renderEditorNotes(d) || 'Fermer'}</span></summary>
       <div class="mobile-note-fields">
-        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onfocus="onMobileNoteFocus(${i},event)" onkeydown="onMobileNoteKeydown(${i},event)" onblur="onMobileNoteBlur(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
+        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onfocus="onMobileNoteFocus()" onkeydown="onMobileNoteKeydown(${i},event)" onblur="onMobileNoteBlur(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
       </div>
     </details></td>`;
     tbody.appendChild(noteTr);
