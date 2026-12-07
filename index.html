@@ -27,6 +27,8 @@
   .mvt-spinner,.session-row-loading .option-main::after,.mvt-busy::after{content:"";display:inline-block;width:12px;height:12px;border:1.5px solid currentColor;border-right-color:transparent;border-radius:50%;vertical-align:middle;margin-left:8px;animation:mvtSpin .8s linear infinite;flex-shrink:0;}
   .session-row-loading .option-main::after{color:var(--text2);}
   .mvt-busy{cursor:progress!important;}
+  .mvt-busy:disabled{opacity:.75;}
+  #delete-sub button{padding:4px 9px;margin-left:4px;font-size:12px;}
   .mvt-skeleton{min-height:64px;border:1px solid var(--border);border-radius:12px;padding:14px;background:var(--bg2);display:grid;align-content:center;gap:8px;pointer-events:none;}
   .mvt-skeleton span{height:8px;border-radius:5px;background:var(--bg4);width:65%;}
   .mvt-skeleton span+span{width:85%;height:6px;opacity:.65;}
@@ -4114,7 +4116,24 @@ async function saveGmailSettings(change){
 }
 function setGmailImport(enabled){return saveGmailSettings({enabled:!!enabled});}
 function setGmailCompsOnly(enabled){return saveGmailSettings({compsOnly:!!enabled});}
-let deleteListGeneration=0;
+// Conserver les nœuds identiques, même lors d'un changement d'ordre.
+function reconcileDeleteRows(list,html){
+  const template=document.createElement('template');template.innerHTML=html;
+  const previous=new Map([...list.children].filter(el=>el.id).map(el=>[el.id,el]));
+  const next=[...template.content.children];
+  const wanted=new Set(next.map(el=>el.id));
+  const animate=!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&document.getElementById('s-delete').classList.contains('active')&&previous.size>0;
+  for(const el of [...list.children])if(!wanted.has(el.id))el.remove();
+  for(let i=0;i<next.length;i++){
+    const fresh=next[i],old=previous.get(fresh.id);
+    let node=fresh;
+    if(old&&old.dataset.signature===fresh.dataset.signature)node=old;
+    else if(old){old.replaceWith(fresh);}
+    if(list.children[i]!==node)list.insertBefore(node,list.children[i]||null);
+    if(!old&&animate&&node.animate)node.animate([{opacity:0,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:180,easing:'ease-out'});
+  }
+}
+let deleteListGeneration=0,deleteRowSequence=0;
 async function loadDeleteList(){
   const generation=++deleteListGeneration;
   startGmailMonitor();
@@ -4149,6 +4168,7 @@ async function loadDeleteList(){
       groups[base].push(f);
     });
     const nextMap={};
+    const oldIds=new Map(Object.entries(window._delMap||{}).map(([id,g])=>[g.base,id]));
     const today=new Date(); today.setHours(0,0,0,0);
     const entries=Object.entries(groups).map(([base,gfiles])=>{
       const iso=storedSessionIdentity(base).date;
@@ -4159,7 +4179,10 @@ async function loadDeleteList(){
     const passes=entries.filter(x=>x.date&&x.date<today).sort((a,b)=>(b.date||0)-(a.date||0));
     const tries=[...futurs,...passes];
     let html='';
-    tries.forEach(({base,gfiles,date},i)=>{
+    tries.forEach(({base,gfiles,date})=>{
+      const id=oldIds.get(base)||'g'+(++deleteRowSequence);
+      const i=id.slice(1);
+      const signature=JSON.stringify([base,gfiles.map(f=>[f.name,f.sha]),!!(date&&date<today)]);
       const label=storedSessionIdentity(base).label;
       const passe=date&&date<today;
       const jsonFile = gfiles.find(f => /\.json$/i.test(f.name));
@@ -4169,7 +4192,7 @@ async function loadDeleteList(){
       const downloadBtn = pbnFile
         ? `<button onclick="event.stopPropagation();downloadPbn('g${i}',this)" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
-      html+=`<div id="dg${i}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)">
+      html+=`<div id="dg${i}" data-signature="${escapeHtml(signature)}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)">
         <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
           <div class="option-main">${escapeHtml(label)}</div>
           <div class="option-detail">${[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')}</div>
@@ -4181,8 +4204,7 @@ async function loadDeleteList(){
         </div>
       </div>`;
     });
-    const before=list.querySelector('.mvt-skeleton')?null:list.innerHTML;
-    if(before!==html){list.innerHTML=html;}
+    reconcileDeleteRows(list,html);
     window._delMap=nextMap;
   }catch(e){
     if(!valid())return;
@@ -4299,10 +4321,11 @@ async function renameGroup(id){
     if(Object.hasOwn(names,window._donnesFichier))window._donnesFichier=names[window._donnesFichier];
     if(sessionBase===group.base){sessionBase=next;showSessionName();}
     try{_visuCache={};}catch(e){}
+    toast('✓ Séance renommée');
     await loadDeleteList();
   }catch(e){
     if(hasValidGhToken()&&getToken()===group.token){
-      alert('Renommage : '+e.message+'\nLa liste va être actualisée.');
+      toast('✕ Renommage : '+e.message+' — Liste actualisée.','error');
       await loadDeleteList();
     }
   }finally{sessionRenameBusy=false;}
@@ -4338,7 +4361,7 @@ async function delGroup(id){
   if(!await mvtDialog('Supprimer la séance',files.map(f=>f.name).join('\n')+'\nCette action est irréversible.',{ok:'Supprimer',danger:true}))return;
   if(!hasValidGhToken()||getToken()!==token)return;
   const el=document.getElementById('dg'+id.slice(1));
-  if(el?.getAttribute('aria-busy')==='true')return;
+  if(el?.getAttribute('aria-busy')==='true'||window._delMap[id]!==g)return;
   const originalOpacity=el?.style.opacity||'';
   if(el){el.setAttribute('aria-busy','true');el.style.opacity='0.4';el.classList.add('session-row-loading');}
   let ok=true;
@@ -4355,7 +4378,9 @@ async function delGroup(id){
   if(ok){
     if(el){if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate){await el.animate([{opacity:.4},{opacity:0}],{duration:180}).finished.catch(()=>{});}el.remove();}
     if(window._delMap[id]===g)delete window._delMap[id];
+    deleteListGeneration++;
     toast('✓ Séance supprimée');
+    void loadDeleteList();
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
   }else{
     if(el){el.style.opacity=originalOpacity;el.removeAttribute('aria-busy');el.classList.remove('session-row-loading');}
@@ -4469,6 +4494,7 @@ function clearPrivateSessionData(){
   try{cancelSessionOpen();}catch(e){}
   try{deleteListGeneration++;}catch(e){}
   try{document.getElementById('mvt-dialog')?.close('cancel');}catch(e){}
+  try{const el=document.getElementById('par-toast');el.classList.remove('show');el.textContent='';}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
@@ -4908,7 +4934,7 @@ installMvtPressFeedback(document,window);
     <h2 id="mvt-dialog-title"></h2>
     <p id="mvt-dialog-text"></p>
     <input id="mvt-dialog-input" type="text" aria-label="Nouveau nom" hidden autocomplete="off">
-    <div class="mvt-dialog-actions"><button value="cancel">Annuler</button><button id="mvt-dialog-ok" value="ok">Confirmer</button></div>
+    <div class="mvt-dialog-actions"><button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Annuler</button><button type="submit" id="mvt-dialog-ok" value="ok">Confirmer</button></div>
   </form>
 </dialog>
 </body>
