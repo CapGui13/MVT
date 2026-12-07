@@ -25,3 +25,4 @@ jobs:
       - run: node tests/tournament-cache.cjs
       - run: node tests/session-rename.cjs
       - run: node tests/difficulty-cache77.cjs
+      - run: node tests/session-read-race78.cjs

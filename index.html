@@ -1248,7 +1248,8 @@ function forgetSessionJson(fname){
 function rememberSessionDirectory(files){
   if(!hasValidGhToken())return;
   const token=getToken();
-  if(sessionDirectory.token!==token)clearSessionJsonCache();
+  // Le premier inventaire ne doit pas annuler une lecture lancée depuis la liste en cache.
+  if(sessionDirectory.token!==null&&sessionDirectory.token!==token)clearSessionJsonCache();
   const versions=new Map(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&f.sha).map(f=>[f.name,f.sha]));
   sessionDirectory={token,at:Date.now(),versions};
   for(const [name,entry] of sessionJsonCache)if(versions.get(name)!==entry.sha)sessionJsonCache.delete(name);
@@ -1266,18 +1267,31 @@ function readSessionJson(fname){
     return Promise.resolve({data:JSON.parse(cached.text),sha:cached.sha});
   }
   const pending=sessionJsonPending.get(fname);
-  if(pending&&pending.token===token&&pending.sha===sha)return pending.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
+  // La version découverte par la liste ne doit pas remplacer une lecture active du même fichier.
+  if(pending&&pending.token===token)return pending.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
   const entry={token,sha,promise:null};
-  let actualSha=null;
-  entry.promise=ghReadJsonFile(fname,'main',v=>actualSha=v).then(data=>{
-    if(!hasValidGhToken()||getToken()!==token||sessionJsonPending.get(fname)!==entry)throw new Error('Lecture remplacée.');
-    const result={token,sha:actualSha,at:Date.now(),text:JSON.stringify(data)};
-    if(actualSha&&(!currentSessionVersion(fname)||currentSessionVersion(fname)===actualSha)){
-      sessionJsonCache.delete(fname);sessionJsonCache.set(fname,result);
-      while(sessionJsonCache.size>(mobileSessionPrefetch()?32:12))sessionJsonCache.delete(sessionJsonCache.keys().next().value);
+  const stillCurrent=()=>hasValidGhToken()&&getToken()===token&&sessionJsonPending.get(fname)===entry;
+  entry.promise=(async()=>{
+    // Une lecture de main peut avoir commencé avant l'arrivée d'un nouvel inventaire.
+    // Si sa réponse est réellement plus ancienne que la version annoncée pendant la lecture,
+    // refaire une lecture dans la même promesse, sans annuler l'ouverture en cours.
+    let requestedSha=sha;
+    for(let attempt=0;attempt<2;attempt++){
+      let actualSha=null;
+      const data=await ghReadJsonFile(fname,'main',v=>actualSha=v);
+      if(!stillCurrent())throw new Error('Lecture remplacée.');
+      const currentSha=currentSessionVersion(fname);
+      if(attempt===0&&currentSha&&currentSha!==requestedSha&&actualSha!==currentSha){
+        requestedSha=currentSha;continue;
+      }
+      const result={token,sha:actualSha,at:Date.now(),text:JSON.stringify(data)};
+      if(actualSha&&(!currentSha||currentSha===actualSha)){
+        sessionJsonCache.delete(fname);sessionJsonCache.set(fname,result);
+        while(sessionJsonCache.size>(mobileSessionPrefetch()?32:12))sessionJsonCache.delete(sessionJsonCache.keys().next().value);
+      }
+      return result;
     }
-    return result;
-  }).finally(()=>{
+  })().finally(()=>{
     if(sessionJsonPending.get(fname)===entry)sessionJsonPending.delete(fname);
     if(mobileSessionPrefetch())queueMicrotask(drainMobileSessionQueue);
   });
@@ -4837,16 +4851,27 @@ function readSessionPbn(fname){
   if(_visuCache[key]&&meta?.token===token&&(!sha||sha===meta.sha))return Promise.resolve(_visuCache[key]);
   if(_visuCache[key])invalidateSessionPbn(fname);
   const pending=pendingPbnReads.get(key);
-  if(pending&&pending.token===token&&(!sha||pending.sha===sha))return pending.promise;
-  const entry={token,sha,promise:null};let actualSha=null;
-  entry.promise=ghReadTextFile(path,'main',v=>actualSha=v).then(text=>{
-    if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
-    const deals=visuParsePBN(text);
-    _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
-    const keys=Object.keys(_visuCache);
-    if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
-    return deals;
-  }).finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
+  if(pending&&pending.token===token)return pending.promise;
+  const entry={token,sha,promise:null};
+  entry.promise=(async()=>{
+    let requestedSha=sha;
+    for(let attempt=0;attempt<2;attempt++){
+      let actualSha=null;
+      const text=await ghReadTextFile(path,'main',v=>actualSha=v);
+      if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
+      const currentSha=currentSessionVersion(path);
+      if(attempt===0&&currentSha&&currentSha!==requestedSha&&actualSha!==currentSha){
+        requestedSha=currentSha;continue;
+      }
+      const deals=visuParsePBN(text);
+      if(!currentSha||currentSha===actualSha){
+        _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
+        const keys=Object.keys(_visuCache);
+        if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
+      }
+      return deals;
+    }
+  })().finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
   pendingPbnReads.set(key,entry);
   return entry.promise;
 }
