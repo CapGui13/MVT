@@ -145,6 +145,9 @@ assert.match(rows[1].innerHTML, /<details class="mobile-note-editor" ontoggle="s
 assert.match(rows[0].innerHTML, /class="mobile-note-add"[^>]*>\+<\/button>/);
 assert.match(rows[0].innerHTML, /class="mobile-note-num-wrap"><span class="mobile-note-num">1<\/span><button/);
 assert.ok(html.includes('grid-template-columns:minmax(0,1fr) 28px'),'Number and add button occupy distinct tracks');
+assert.ok(!html.includes('<th style="width:36px;text-align:center">#</th>'),'No inline width may override the mobile column width');
+assert.ok(html.includes('<th class="board-num-heading">#</th>'));
+assert.match(html,/#s-gen2\.compact-notes #board-table-head th:first-child\{width:72px;/);
 assert.ok(html.includes('.mobile-note-num-wrap{min-height:32px;}'),'Stable row when add button is hidden');
 assert.ok(!rows[1].innerHTML.includes("Ajouter une note"));
 assert.ok(!rows[1].className.includes("has-note"));
