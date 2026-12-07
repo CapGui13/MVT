@@ -36,7 +36,8 @@
   .mvt-progress:not([hidden])::before{content:"";display:block;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--border),var(--blue),var(--border));background-size:200% 100%;animation:mvtProgress 1.5s linear infinite;margin-bottom:8px;}
   @keyframes mvtProgress{to{background-position:-200% 0}}
   .mvt-dialog{border:1px solid var(--border);border-radius:16px;background:var(--bg2);color:var(--text);padding:20px;width:min(92vw,400px);max-height:85dvh;margin:auto;overflow:auto;inset:0;}
-  .mvt-dialog[open]{animation:mvtScreenEnter var(--motion-dialog) ease-out;}
+  .mvt-dialog[open],#gmail-diagnostic[open],#token-modal .mvt-token-panel{animation:mvtScreenEnter var(--motion-dialog) ease-out;}
+  @media(prefers-reduced-motion:reduce){#gmail-diagnostic[open],#token-modal .mvt-token-panel{animation:none;}}
   .mvt-dialog::backdrop{background:rgba(0,0,0,.60);}
   .mvt-dialog h2{font-size:16px;margin:0 0 10px;}
   .mvt-dialog p{font-size:14px;color:var(--text2);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45;}
@@ -417,7 +418,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <button onclick="goTo('s-delete');setTimeout(loadDeleteList,50);" id="btn-gerer-fichiers" style="font-size:12px;padding:5px 11px;border-radius:8px;border:1.5px solid var(--border);background:var(--bg2);color:#f87171;font-family:inherit;cursor:pointer;">🗑 Gérer les fichiers</button>
   </div>
   <div style="margin-top:.6rem;" id="btn-maj-github">
-    <button onclick="uploadSelf();" style="width:100%;padding:11px 14px;border-radius:10px;border:none;background:#1d4ed8;color:#fff;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;">
+    <button onclick="uploadSelf(this);" style="width:100%;padding:11px 14px;border-radius:10px;border:none;background:#1d4ed8;color:#fff;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;">
       <svg height="18" width="18" viewBox="0 0 16 16" fill="white"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       Mise à jour GitHub
     </button>
@@ -1417,9 +1418,9 @@ function startEditListeChip(el){
 }
 
 async function saveListeDonneChip(num, field, val, el){
-  if(!hasValidGhToken()){ alert('Token GitHub manquant ou invalide — impossible d\'enregistrer.'); el.textContent=el.dataset.orig||''; return; }
+  if(!hasValidGhToken()){ toast('✕ Accès arbitre requis — modification non enregistrée','error'); el.textContent=el.dataset.orig||''; return; }
   const fname=window._donnesFichier;
-  if(!fname){ alert('Fichier introuvable pour cette séance.'); el.textContent=el.dataset.orig||''; return; }
+  if(!fname){ toast('✕ Fichier introuvable pour cette séance.','error'); el.textContent=el.dataset.orig||''; return; }
 
   if(!donnesData[num]) donnesData[num]={ns:'',eo:'',noteNs:'',noteEo:''};
   donnesData[num][field]=val;
@@ -2127,13 +2128,18 @@ async function _initTournoiInner(token,valid){
     // Afficher les nouveaux fichiers et conserver les cartes déjà présentes.
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||[...list.children].some(el=>el.dataset.fname));
     writeTournoiCache(snapshot);
-    await Promise.all(snapshot.missing.map(async fname=>{
-      try{
-        const data=await ghReadJsonFile(fname);
-        if(!valid())return;
-        snapshot.counts[fname]=Object.keys(data).filter(k=>/^\d+$/.test(k)).length;
-      }catch(e){}
-    }));
+    let cursor=0;
+    async function countWorker(){
+      while(valid()&&cursor<snapshot.missing.length){
+        const fname=snapshot.missing[cursor++];
+        try{
+          const data=await ghReadJsonFile(fname);
+          if(!valid())return;
+          snapshot.counts[fname]=Object.keys(data).filter(k=>/^\d+$/.test(k)).length;
+        }catch(e){}
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(4,snapshot.missing.length)},countWorker));
     if(!valid())return;
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,false);
     writeTournoiCache(snapshot);
@@ -2141,7 +2147,7 @@ async function _initTournoiInner(token,valid){
   }catch(e){
     if(!valid())return;
     if(cached){
-      sub.textContent='Liste en cache — actualisation indisponible';
+      mvtListError(list,sub,'Liste en cache — actualisation indisponible',initTournoi);
     }else{
       mvtListError(list,sub,e.message==='Limite API atteinte'?'Limite API GitHub atteinte.':'Impossible de charger la liste des tournois.',initTournoi);
     }
@@ -2466,6 +2472,8 @@ addNavListener('btn-next', 1);
   }
 
   window.genGenerate = async function(){
+    const genButton=document.getElementById('gen-btn-generate');
+    if(genButton.disabled)return;
     const raw=document.getElementById('gen-input').value;
     if(!raw.trim()){showGenStatus('err','✕  Colle des données d\'abord');return;}
     const {sorted,count}=parse();
@@ -2480,10 +2488,11 @@ addNavListener('btn-next', 1);
     const token=getToken();
     if(token){
       showGenStatus('ok','⏳  Upload vers GitHub…');
-      const btn=document.getElementById('gen-btn-generate');
-      btn.disabled=true;
-      const result=await uploadToGitHub(fname,json);
-      btn.disabled=false;
+      const release=mvtBusy(genButton,'Publication…');
+      let result;
+      try{result=await uploadToGitHub(fname,json);}
+      catch(e){result={ok:false,msg:e.message};}
+      finally{release();}
       if(result.ok){
         showGenStatus('ok',`✓  ${fname} publié sur ${GH_OWNER_GEN}/${GH_REPO_GEN}`);
         try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
@@ -3026,9 +3035,15 @@ function toast(msg,kind){
 function mvtBusy(button,label){
   if(!button)return ()=>{};
   const before=button.textContent,disabled=button.disabled;
+  const nodes=label&&button.childNodes?Array.from(button.childNodes):null;
   button.disabled=true;button.setAttribute('aria-busy','true');button.classList.add('mvt-busy');
   if(label)button.textContent=label;
-  return ()=>{button.textContent=before;button.disabled=disabled;button.removeAttribute('aria-busy');button.classList.remove('mvt-busy');};
+  let released=false;
+  return ()=>{
+    if(released)return;released=true;
+    if(label){if(nodes&&button.replaceChildren)button.replaceChildren(...nodes);else button.textContent=before;}
+    button.disabled=disabled;button.removeAttribute('aria-busy');button.classList.remove('mvt-busy');
+  };
 }
 function mvtDialog(title,message,{initial=null,ok='Confirmer',danger=false}={}){
   const dialog=document.getElementById('mvt-dialog');
@@ -4055,7 +4070,7 @@ async function checkGmailNow(){
     if(!result.ok)throw new Error(result.msg);
     gmailCheckPending=requestedAt;gmailCheckPollAt=0;
     button.title='Demande envoyée, vérification en attente';
-  }catch(e){if(hasValidGhToken()&&getToken()===token){alert('Vérification Gmail : '+e.message);}}
+  }catch(e){if(hasValidGhToken()&&getToken()===token){toast('✕ Vérification Gmail : '+e.message,'error');}}
   finally{
     if(getToken()===token){
       gmailCheckBusy=false;
@@ -4107,7 +4122,7 @@ async function saveGmailSettings(change){
     if(change.enabled===true&&config.enabled!==true)next.activatedAt=new Date().toISOString();
     const result=await ghUpload(GMAIL_IMPORT_CONFIG,JSON.stringify(next,null,2));
     if(!result.ok)throw new Error(result.msg);
-  }catch(e){alert('Import Gmail : '+e.message);}
+  }catch(e){toast('✕ Import Gmail : '+e.message,'error');}
   finally{gmailSettingsBusy=false;}
   // Une lecture précédente peut encore être en cours ; son résultat a été invalidé.
   if(gmailMonitorBusy)setTimeout(()=>void refreshGmailImport(),500);
@@ -4197,7 +4212,7 @@ async function loadDeleteList(){
           <div class="option-detail">${[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')}</div>
         </div>
         <div style="display:flex;align-items:center;flex-shrink:0;">
-          <button onclick="event.stopPropagation();renameGroup('g${i}')" title="Renommer la séance" aria-label="Renommer la séance" style="padding:8px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg3);color:var(--text2);font-size:16px;cursor:pointer;margin-left:8px;">✎</button>
+          <button onclick="event.stopPropagation();renameGroup('g${i}',this)" title="Renommer la séance" aria-label="Renommer la séance" style="padding:8px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg3);color:var(--text2);font-size:16px;cursor:pointer;margin-left:8px;">✎</button>
           ${downloadBtn}
           <button onclick="event.stopPropagation();delGroup('g${i}')" style="padding:8px 12px;border-radius:10px;border:1.5px solid #7f1d1d;background:#2d0a0a;color:#f87171;font-size:16px;cursor:pointer;margin-left:8px;">🗑</button>
         </div>
@@ -4293,16 +4308,21 @@ async function commitSessionRename(group,newBase){
   return plan.names;
 }
 let sessionRenameBusy=false;
-async function renameGroup(id){
+async function renameGroup(id,button=null){
+  if(button?.disabled)return;
   const group=window._delMap?.[id];
   if(!group||sessionRenameBusy||!hasValidGhToken())return;
   const current=storedSessionIdentity(group.base).label;
   const input=await mvtDialog('Renommer la séance','Nouveau nom de la séance :',{initial:current,ok:'Enregistrer'});
   if(input===null||input.trim()===current||sessionRenameBusy||!hasValidGhToken()||getToken()!==group.token)return;
   let next;
-  try{next=renamedSessionBase(group.base,input);}catch(e){alert(e.message);return;}
+  try{next=renamedSessionBase(group.base,input);}catch(e){toast('✕ '+e.message,'error');return;}
   if(next===group.base)return;
+  const row=document.getElementById('dg'+id.slice(1));
+  if(row?.getAttribute('aria-busy')==='true')return;
   sessionRenameBusy=true;
+  const release=mvtBusy(button);
+  row?.setAttribute('aria-busy','true');row?.classList.add('session-row-loading');
   const sub=document.getElementById('delete-sub');
   sub.textContent='Renommage…';
   try{
@@ -4327,7 +4347,7 @@ async function renameGroup(id){
       toast('✕ Renommage : '+e.message+' — Liste actualisée.','error');
       await loadDeleteList();
     }
-  }finally{sessionRenameBusy=false;}
+  }finally{sessionRenameBusy=false;release();row?.removeAttribute('aria-busy');row?.classList.remove('session-row-loading');}
 }
 
 async function downloadPbn(id,button=null){
@@ -4354,9 +4374,9 @@ async function downloadPbn(id,button=null){
 
 async function delGroup(id){
   const g=window._delMap&&window._delMap[id];
-  if(!g)return;
+  if(!g||sessionRenameBusy)return;
   const{files,token,user,repo}=g;
-  if(!token || !hasValidGhToken()){alert('Accès arbitre requis.');return;}
+  if(!token || !hasValidGhToken()){toast('✕ Accès arbitre requis.','error');return;}
   if(!await mvtDialog('Supprimer la séance',files.map(f=>f.name).join('\n')+'\nCette action est irréversible.',{ok:'Supprimer',danger:true}))return;
   if(!hasValidGhToken()||getToken()!==token)return;
   const el=document.getElementById('dg'+id.slice(1));
@@ -4365,8 +4385,9 @@ async function delGroup(id){
   if(el){el.setAttribute('aria-busy','true');el.style.opacity='0.4';el.classList.add('session-row-loading');}
   let ok=true;
   for(const f of files){
+    if(!hasValidGhToken()||getToken()!==token)return;
     try{
-      const r=await fetch(`https://api.github.com/repos/${user}/${repo}/contents/${f.name}`,{
+      const r=await fetch(`https://api.github.com/repos/${user}/${repo}/contents/${ghPath(f.name)}`,{
         method:'DELETE',
         headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json','Content-Type':'application/json'},
         body:JSON.stringify({message:`Suppression ${f.name}`,sha:f.sha,branch:'main'})
@@ -4374,6 +4395,7 @@ async function delGroup(id){
       if(!r.ok)ok=false;
     }catch(e){ok=false;}
   }
+  if(!hasValidGhToken()||getToken()!==token)return;
   if(ok){
     if(el){if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate){await el.animate([{opacity:.4},{opacity:0}],{duration:180}).finished.catch(()=>{});}el.remove();}
     if(window._delMap[id]===g)delete window._delMap[id];
@@ -4450,6 +4472,7 @@ function openTokenModal(){
   document.addEventListener('keydown', document._tokenEsc);
 }
 function closeTokenModal(){
+  if(document.getElementById('token-modal').getAttribute('aria-busy')==='true')return;
   document.getElementById('token-modal').style.display='none';
   if(document._tokenEsc) document.removeEventListener('keydown', document._tokenEsc);
   updateTokenIndicator();
@@ -4477,17 +4500,24 @@ function updateTokenIndicator(){
   });
 }
 updateTokenIndicator();
-async function saveModalToken(){
-  const inp = document.getElementById('modal-token-input');
-  const v = inp.value.trim();
-  // Si la valeur est notre masque, conserver le token déjà stocké.
-  if(v && !/^•/.test(v)){
-    await setAndValidateGhToken(v);
-  } else if(hasGhToken() && !hasValidGhToken()){
-    await validateStoredGhToken();
-    if(hasValidGhToken()){
-      await initTournoi();
+async function saveModalToken(button=null){
+  const modal=document.getElementById('token-modal');
+  if(modal.getAttribute('aria-busy')==='true')return;
+  const inp=document.getElementById('modal-token-input'),v=inp.value.trim();
+  modal.setAttribute('aria-busy','true');
+  const release=mvtBusy(button,'Vérification…');
+  const disabled=[...modal.querySelectorAll('button,input')].filter(el=>el!==button).map(el=>[el,el.disabled]);
+  disabled.forEach(([el])=>el.disabled=true);
+  try{
+    if(v&&!/^•/.test(v))await setAndValidateGhToken(v);
+    else if(hasGhToken()&&!hasValidGhToken()){
+      await validateStoredGhToken();
+      if(hasValidGhToken())await initTournoi();
     }
+  }catch(e){toast('✕ Vérification : '+e.message,'error');return;}
+  finally{
+    disabled.forEach(([el,state])=>el.disabled=state);
+    release();modal.removeAttribute('aria-busy');
   }
   closeTokenModal();
 }
@@ -4557,12 +4587,14 @@ function clearModalToken(){
   closeTokenModal();
 }
 
-async function uploadSelf(){
+async function uploadSelf(button=null){
+  if(button?.disabled)return;
   const token = localStorage.getItem('gh_token')||'';
   if(!token || !hasValidGhToken()){ openTokenModal(); return; }
   const {owner:user, repo}=getAppGhContext();
   if(!await mvtDialog('Mettre à jour MVT','Mettre à jour index.html sur '+user+'/'+repo+' ?', {ok:'Mettre à jour'}))return;
-  if(!hasValidGhToken())return;
+  if(!hasValidGhToken()||getToken()!==token)return;
+  const release=mvtBusy(button,'Mise à jour…');
   try{
     let html;
     if(location.protocol === 'file:'){
@@ -4570,6 +4602,7 @@ async function uploadSelf(){
       html = await new Promise((resolve, reject) => {
         const input = document.createElement('input');
         input.type = 'file'; input.accept = '.html';
+        input.oncancel = ()=>reject(new Error('Sélection annulée.'));
         input.onchange = e => {
           const file = e.target.files[0];
           if(!file){ reject(new Error('Aucun fichier sélectionné')); return; }
@@ -4581,9 +4614,11 @@ async function uploadSelf(){
         input.click();
       });
     } else {
-      const res = await fetch(location.href);
+      const res = await fetch(location.href,{cache:'no-store'});
+      if(!res.ok)throw new Error('Impossible de lire la version actuelle.');
       html = await res.text();
     }
+    if(!hasValidGhToken()||getToken()!==token)throw new Error('Accès arbitre modifié.');
     const encoded = btoa(unescape(encodeURIComponent(html)));
     // Get current SHA
     const apiUrl = `https://api.github.com/repos/${user}/${repo}/contents/index.html`;
@@ -4591,17 +4626,18 @@ async function uploadSelf(){
     let sha;
     const check = await fetch(apiUrl, {headers});
     if(check.ok){ const d = await check.json(); sha = d.sha; }
-    else if(check.status===401){ markGhTokenBad(); alert('Token GitHub invalide.'); return; }
+    else if(check.status===401){ markGhTokenBad(); toast('✕ Token GitHub invalide.','error'); return; }
+    if(!hasValidGhToken()||getToken()!==token)throw new Error('Accès arbitre modifié.');
     // Upload
     const body = {message:'Mise à jour index.html', content:encoded, branch:'main'};
     if(sha) body.sha = sha;
     const put = await fetch(apiUrl, {method:'PUT', headers:{...headers,'Content-Type':'application/json'}, body:JSON.stringify(body)});
-    if(put.ok){ markGhTokenGood(); alert('✓ index.html mis à jour sur '+user+'/'+repo); }
-    else if(put.status===401){ markGhTokenBad(); alert('Token GitHub invalide.'); }
-    else { const e=await put.json(); alert('Erreur : '+(e.message||put.status)); }
+    if(put.ok){ markGhTokenGood(); toast('✓ Application mise à jour sur '+user+'/'+repo,'success'); }
+    else if(put.status===401){ markGhTokenBad(); toast('✕ Token GitHub invalide.','error'); }
+    else { const e=await put.json(); toast('✕ Mise à jour : '+(e.message||put.status),'error'); }
   }catch(e){
-    alert('Erreur : '+e.message);
-  }
+    toast('✕ Mise à jour : '+e.message,'error');
+  }finally{release();}
 }
 
 // ── Visualiseur de donnes ──────────────────────────────────────────────
@@ -4631,6 +4667,8 @@ function readSessionPbn(fname){
     if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
     const deals=visuParsePBN(text);
     _visuCache[key]=deals;
+    const keys=Object.keys(_visuCache);
+    if(keys.length>8)delete _visuCache[keys[0]];
     return deals;
   }).finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
   pendingPbnReads.set(key,entry);
@@ -4931,7 +4969,7 @@ installMvtPressFeedback(document,window);
 <!-- Modal token -->
 
 <div id="token-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:1000;align-items:center;justify-content:center;" onclick="if(event.target===this)closeTokenModal();">
-  <div style="background:var(--bg2);border-radius:18px;width:100%;max-width:480px;padding:1.25rem;margin-bottom:15vh;">
+  <div class="mvt-token-panel" style="background:var(--bg2);border-radius:18px;width:100%;max-width:480px;padding:1.25rem;margin-bottom:15vh;">
     <div style="width:36px;height:4px;border-radius:2px;background:var(--border);margin:0 auto .75rem;"></div>
     <p style="font-size:14px;font-weight:600;margin-bottom:.25rem;">Token GitHub</p>
     <p style="font-size:12px;color:var(--text2);margin-bottom:.75rem;">Permet 5000 req/heure au lieu de 60. Optionnel.</p>
@@ -4941,7 +4979,7 @@ installMvtPressFeedback(document,window);
       <button onclick="const i=document.getElementById('modal-token-input');if(i.type==='password'){i.type='text';if(i.dataset.full)i.value=i.dataset.full;}else{i.type='password';if(i.dataset.full)i.value='•'.repeat(12)+i.dataset.full.slice(-4);}" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);border:none;background:none;color:var(--text2);cursor:pointer;font-size:16px;padding:0;">👁</button>
     </div>
     <div style="display:flex;gap:8px;">
-      <button onclick="saveModalToken()" style="flex:1;padding:11px;border-radius:12px;background:var(--text);color:var(--bg);font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;border:none;">Enregistrer</button>
+      <button onclick="saveModalToken(this)" style="flex:1;padding:11px;border-radius:12px;background:var(--text);color:var(--bg);font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;border:none;">Enregistrer</button>
       <button onclick="closeTokenModal()" style="flex:.6;padding:11px;border-radius:12px;border:1.5px solid var(--border);background:transparent;color:var(--text2);font-size:13px;cursor:pointer;font-family:inherit;">Fermer</button>
       <button onclick="clearModalToken()" style="flex:.6;padding:11px;border-radius:12px;border:1.5px solid var(--border);background:transparent;color:#f87171;font-size:13px;cursor:pointer;font-family:inherit;">Effacer</button>
     </div>
