@@ -1375,8 +1375,10 @@ function renderListeDonnes(){
 }
 
 // ─── Édition inline (double-clic, desktop) dans "Liste des donnes" ──
+let chipSaveBusy=null;
 function startEditListeChip(el){
   if(el.classList.contains('editing')) return;
+  if(chipSaveBusy?.fname===window._donnesFichier){toast('Enregistrement en cours…');return;}
   const num=parseInt(el.dataset.donne);
   const field=el.dataset.field;
   const orig=el.textContent.trim();
@@ -1418,34 +1420,39 @@ function startEditListeChip(el){
 }
 
 async function saveListeDonneChip(num, field, val, el){
-  if(!hasValidGhToken()){ toast('✕ Accès arbitre requis — modification non enregistrée','error'); el.textContent=el.dataset.orig||''; return; }
+  const original=el.dataset.orig||'';
+  if(!hasValidGhToken()){toast('✕ Accès arbitre requis — modification non enregistrée','error');el.textContent=original;return;}
   const fname=window._donnesFichier;
-  if(!fname){ toast('✕ Fichier introuvable pour cette séance.','error'); el.textContent=el.dataset.orig||''; return; }
-
-  if(!donnesData[num]) donnesData[num]={ns:'',eo:'',noteNs:'',noteEo:''};
-  donnesData[num][field]=val;
-  if(field==='noteNs' && donnesData[num].note) delete donnesData[num].note; // migre l'ancien champ unique vers noteNs
-
-  el.style.opacity='0.5';
-  // Reconstruit le JSON dans le même format que publish() (clé "date" + une entrée par donne)
+  if(!fname){toast('✕ Fichier introuvable pour cette séance.','error');el.textContent=original;return;}
+  if(chipSaveBusy){toast('Enregistrement en cours. Réessaie après sa fin.');el.textContent=original;return;}
+  if(!['ns','eo','noteNs','noteEo'].includes(field)){el.textContent=original;return;}
+  const request={fname,token:getToken(),data:donnesData};
+  chipSaveBusy=request;
+  const isCurrent=()=>hasValidGhToken()&&getToken()===request.token&&window._donnesFichier===fname&&donnesData===request.data;
+  const draft={...request.data,[num]:{...(request.data[num]||{ns:'',eo:'',noteNs:'',noteEo:''}),[field]:val}};
+  if(field==='noteNs'&&draft[num].note)delete draft[num].note;
+  el.style.opacity='0.5';el.setAttribute('aria-busy','true');
   const sorted={};
-  if(donnesData.date) sorted.date=donnesData.date;
-  Object.keys(donnesData).map(Number).filter(n=>!isNaN(n)).sort((a,b)=>a-b).forEach(n=>{
-    const dd=donnesData[n];
-    if(dd && (dd.ns||dd.eo||dd.noteNs||dd.noteEo||dd.note)) sorted[n]=dd;
+  if(draft.date)sorted.date=draft.date;
+  Object.keys(draft).map(Number).filter(n=>!isNaN(n)).sort((a,b)=>a-b).forEach(n=>{
+    const dd=draft[n];
+    if(dd&&(dd.ns||dd.eo||dd.noteNs||dd.noteEo||dd.note))sorted[n]=dd;
   });
-
-  const result=await ghUpload(fname, JSON.stringify(sorted,null,2));
-  el.style.opacity='';
-  if(!result.ok){
-    if(result.msg && /401|bad credentials/i.test(result.msg)) markGhTokenBad();
-    toast('✕ Enregistrement : '+result.msg,'error');
-    el.textContent=el.dataset.orig||'';
-    return;
+  try{
+    const result=await ghUpload(fname,JSON.stringify(sorted,null,2));
+    if(!result.ok)throw new Error(result.msg||'Enregistrement non confirmé.');
+    try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
+    if(isCurrent()){
+      donnesData=draft;
+      if(document.getElementById('s-liste-donnes').classList.contains('active'))renderListeDonnes();
+      toast('✓ Modification enregistrée');
+    }
+  }catch(e){
+    if(isCurrent()){el.textContent=original;toast('✕ Enregistrement : '+e.message,'error');}
+  }finally{
+    el.style.opacity='';el.removeAttribute('aria-busy');
+    if(chipSaveBusy===request)chipSaveBusy=null;
   }
-  try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
-  renderListeDonnes();
-  toast('✓ Modification enregistrée');
 }
 
 function showScreen(to, from){
@@ -3710,8 +3717,10 @@ async function ghUpload(fname, fileContent, isBinary=false){
   let sha;
   try{
     const check = await fetch(checkUrl,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}});
+    if(getToken()!==token||!hasValidGhToken())return {ok:false,msg:'Accès arbitre modifié'};
     if(check.ok){ const data=await check.json(); sha=data.sha; }
     else if(check.status===401){ markGhTokenBad(); return {ok:false,msg:'Token GitHub invalide'}; }
+    else if(check.status!==404)return {ok:false,msg:'GitHub : erreur '+check.status};
   }catch(e){
     return {ok:false,msg:'Connexion GitHub impossible'};
   }
@@ -3725,10 +3734,12 @@ async function ghUpload(fname, fileContent, isBinary=false){
     return {ok:false,msg:'Encodage du fichier impossible'};
   }
 
+  if(getToken()!==token||!hasValidGhToken())return {ok:false,msg:'Accès arbitre modifié'};
   const body = {message:`Ajout ${fname}`, content:encoded, branch:GH_BRANCH};
   if(sha) body.sha = sha;
   try{
     const res = await fetch(apiUrl,{method:'PUT',headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json','Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(getToken()!==token||!hasValidGhToken())return {ok:false,msg:'Accès arbitre modifié — résultat non affiché'};
     if(res.ok){
       const data=await res.json().catch(()=>({}));
       return {ok:true, sha:data?.content?.sha||null, path:data?.content?.path||fname};
@@ -4524,6 +4535,7 @@ async function saveModalToken(button=null){
 function clearPrivateSessionData(){
   try{cancelSessionOpen();}catch(e){}
   try{deleteListGeneration++;}catch(e){}
+  try{chipSaveBusy=null;}catch(e){}
   try{document.getElementById('mvt-dialog')?.close('cancel');}catch(e){}
   try{const el=document.getElementById('par-toast');el.classList.remove('show');el.textContent='';}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
