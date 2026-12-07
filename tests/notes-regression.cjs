@@ -250,7 +250,7 @@ const cacheStart=html.indexOf('let _visuCache = {};');
 const cacheEnd=html.indexOf('async function openVisu(',cacheStart);
 const cacheSource=html.slice(cacheStart,html.indexOf('function prefetchSessionPbn(',cacheStart))+html.slice(html.indexOf('function prefetchSessionPbn(',cacheStart),html.indexOf('\n}',html.indexOf('function prefetchSessionPbn(',cacheStart))+2);
 let validToken=true,token='one',readsCount=0,resolveRead;
-const pbnCache=new Function('hasValidGhToken','getToken','ghReadTextFile','visuParsePBN',cacheSource+'\nreturn {read:readSessionPbn,prefetch:prefetchSessionPbn,invalidate:invalidateSessionPbn};')(()=>validToken,()=>token,()=>{readsCount++;return new Promise(r=>resolveRead=r);},text=>[text]);
+const pbnCache=new Function('hasValidGhToken','getToken','ghReadTextFile','visuParsePBN','prefetchSessionDifficulty',cacheSource+'\nreturn {read:readSessionPbn,prefetch:prefetchSessionPbn,invalidate:invalidateSessionPbn};')(()=>validToken,()=>token,()=>{readsCount++;return new Promise(r=>resolveRead=r);},text=>[text],()=>Promise.resolve(null));
 (async()=>{
   const first=pbnCache.prefetch('session.json'),second=pbnCache.read('session.json');
   assert.equal(readsCount,1);resolveRead('PBN');assert.equal((await first)[0],'PBN');assert.equal((await second)[0],'PBN');
