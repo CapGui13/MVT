@@ -16,9 +16,13 @@
   body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;background:var(--bg);color:var(--text);min-height:100dvh;padding-bottom:env(safe-area-inset-bottom);touch-action:manipulation;-webkit-user-select:none;user-select:none;}
   .wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}
   .screen{display:none}
-  /* Navigation immédiate : l'écran est visible dès son activation, sans fondu ni translation.
-     Aucun transform d'animation ne perturbe les éléments position:fixed. */
-  .screen.active{display:block}
+  /* Fondu court, sans déplacement ni passage par un écran invisible. */
+  .screen.active{display:block;animation:mvtScreenEnter 120ms ease-out;}
+  @keyframes mvtScreenEnter{from{opacity:.76}to{opacity:1}}
+  @media(prefers-reduced-motion:reduce){.screen.active{animation:none;}}
+  .session-loading-status{display:none;color:var(--text2);font-size:13px;text-align:center;padding:1.75rem .5rem;overflow-wrap:anywhere;}
+  .screen.session-loading > :not(.back-btn):not(.session-loading-status){display:none!important;}
+  .screen.session-loading > .session-loading-status{display:block;}
   #s-jeu{display:none;flex-direction:column}
   #s-jeu.active{display:flex;position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;bottom:0;padding:1.5rem 1rem;overflow:hidden;overscroll-behavior:none;background:var(--bg);}
   .header{display:flex;align-items:center;gap:12px;margin-bottom:1.5rem}
@@ -385,6 +389,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 
 <div class="screen" id="s-paires">
   <button class="back-btn" onclick="goBack()">← Retour</button>
+  <div class="session-loading-status" role="status" aria-live="polite"></div>
   <p class="section-title" style="margin-bottom:.3rem">Nombre de paires</p>
   <div class="field">
     <input type="number" id="f-paires" min="6" max="36" value="" step="1" inputmode="numeric" oninput="updateOptions()" onfocus="this.select()"/>
@@ -661,6 +666,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 <!-- ÉCRAN GEN2 : PAR DES DONNES -->
 <div class="screen" id="s-gen2">
   <button class="back-btn" onclick="goBack()">← Retour</button>
+  <div class="session-loading-status" role="status" aria-live="polite"></div>
 
   <div style="padding:.75rem 0 .5rem;display:flex;align-items:center;justify-content:space-between;">
     <div style="font-size:15px;font-weight:600;">PAR des donnes</div>
@@ -1412,6 +1418,30 @@ function showScreen(to, from){
   document.getElementById(to).classList.add('active');
 }
 
+// Un chargement ne peut plus réinjecter ses données après Retour ou changement de séance.
+let pendingSessionOpen=null;
+function cancelSessionOpen(){
+  if(!pendingSessionOpen)return;
+  const screen=document.getElementById(pendingSessionOpen.screen);
+  screen?.classList.remove('session-loading');
+  if(screen)screen.querySelector('.session-loading-status').textContent='';
+  pendingSessionOpen=null;
+}
+function beginSessionOpen(screenId,filename){
+  cancelSessionOpen();
+  const screen=document.getElementById(screenId);
+  const request={screen:screenId,token:(localStorage.getItem('gh_token')||'').trim()};
+  pendingSessionOpen=request;
+  screen.querySelector('.session-loading-status').textContent='Chargement de '+storedSessionIdentity(filename).label+'…';
+  screen.classList.add('session-loading');
+  goTo(screenId);
+  return request;
+}
+function sessionOpenIsCurrent(request){
+  return pendingSessionOpen===request&&hasValidGhToken()&&
+    request.token===(localStorage.getItem('gh_token')||'').trim()&&
+    document.getElementById(request.screen).classList.contains('active');
+}
 const screenScrollPos={};
 const appScreens=['s-public','s-tournoi','s-paires','s-tours','s-config','s-donnes','s-jeu','s-gen','s-delete','s-gen2','s-visu','s-liste-donnes'];
 const privateScreens=new Set(['s-donnes','s-gen','s-delete','s-gen2','s-visu','s-liste-donnes']);
@@ -1439,6 +1469,7 @@ function syncHomeToAccess(){
 function goTo(to){
   // Sans token valide, l'utilisateur reste sur l'écran public d'information.
   if(refereeScreens.has(to) && !hasValidGhToken()){ syncHomeToAccess(); return; }
+  if(pendingSessionOpen&&pendingSessionOpen.screen!==to)cancelSessionOpen();
   const screens=appScreens;
   const current=screens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current){
@@ -1451,6 +1482,7 @@ function goTo(to){
 
 function goBack(){
   if(!navHistory.length) return;
+  cancelSessionOpen();
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
   const prev=navHistory.pop();
@@ -2103,9 +2135,13 @@ setInterval(()=>{if(tournoiActive())void initTournoi();},30000);
 document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTournoi();});
 
 async function chargerTournoi(source, fichier, silencieux=false){
+  if(!hasValidGhToken()){if(!silencieux)syncHomeToAccess();return;}
+  const request=silencieux?null:beginSessionOpen('s-paires',fichier);
   try{
-    if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
-    donnesData=await ghReadJsonFile(fichier);
+    const data=await ghReadJsonFile(fichier);
+    if(request&&!sessionOpenIsCurrent(request))return;
+    if(!hasValidGhToken())return;
+    donnesData=data;
     window._donnesFichier=fichier;
     // Préchargement du PBN en arrière-plan, toujours via l'API privée GitHub.
     (async ()=>{
@@ -2123,15 +2159,21 @@ async function chargerTournoi(source, fichier, silencieux=false){
       sub.textContent='✓ '+Object.keys(donnesData).filter(k=>!isNaN(parseInt(k))).length+' donnes chargées';
     }
   }catch(e){
+    if(request&&!sessionOpenIsCurrent(request))return;
     donnesData={};
-    if(!silencieux) alert('Impossible de charger '+fichier+' : '+e.message);
+    if(!silencieux){
+      cancelSessionOpen();
+      goBack();
+      alert('Impossible de charger '+fichier+' : '+e.message);
+      return;
+    }
   }
   if(!silencieux){
     // Masquer le bouton "charger les donnes" puisqu'elles sont déjà chargées
     const btn=document.getElementById('btn-charger-donnes');
     if(btn) btn.style.display='none';
     updateListeDonnesBtn();
-    goTo('s-paires');
+    cancelSessionOpen();
   }
 }
 
@@ -3634,6 +3676,7 @@ async function ghVerifyFiles(fnames){
 }
 
 async function publish(){
+  if(pendingSessionOpen?.screen==='s-gen2'){toast('Chargement de la séance en cours…');return;}
   if(publishRunning){ toast('Publication déjà en cours…'); return; }
   publishRunning=true;
   try{
@@ -4218,6 +4261,7 @@ async function delGroup(id){
 
 function openGen2Fresh(){
   if(!hasValidGhToken()) return;
+  cancelSessionOpen();
   donnes={};
   resetLocalPbn();
   window._donnesFichier=null;
@@ -4231,9 +4275,11 @@ function openGen2Fresh(){
 async function openGen2FromFile(id){
   const g=window._delMap&&window._delMap[id];
   if(!g||!g.fname)return;
+  if(!hasValidGhToken()){syncHomeToAccess();return;}
+  const request=beginSessionOpen('s-gen2',g.fname);
   try{
-    if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
     const data=await ghReadJsonFile(g.fname);
+    if(!sessionOpenIsCurrent(request))return;
     // Réinitialiser les donnes
     donnes={};
     resetLocalPbn();
@@ -4257,8 +4303,11 @@ async function openGen2FromFile(id){
     document.getElementById('s-gen2').classList.add('compact-notes');
     buildTable();
     updateTokenIndicator();
-    goTo('s-gen2');
+    cancelSessionOpen();
   }catch(e){
+    if(!sessionOpenIsCurrent(request))return;
+    cancelSessionOpen();
+    goBack();
     alert('Impossible de charger '+g.fname+' : '+e.message);
   }
 }
@@ -4314,6 +4363,7 @@ async function saveModalToken(){
   closeTokenModal();
 }
 function clearPrivateSessionData(){
+  try{cancelSessionOpen();}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
