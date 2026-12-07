@@ -1438,12 +1438,13 @@ async function saveListeDonneChip(num, field, val, el){
   el.style.opacity='';
   if(!result.ok){
     if(result.msg && /401|bad credentials/i.test(result.msg)) markGhTokenBad();
-    alert('Erreur lors de l\'enregistrement : '+result.msg);
+    toast('✕ Enregistrement : '+result.msg,'error');
     el.textContent=el.dataset.orig||'';
     return;
   }
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
   renderListeDonnes();
+  toast('✓ Modification enregistrée');
 }
 
 function showScreen(to, from){
@@ -2046,6 +2047,10 @@ function modeLabel(m){
 // SÉLECTION DU TOURNOI
 // ============================================================
 
+function mvtSkeleton(list){
+  if(list.children.length)return;
+  list.innerHTML=Array.from({length:3},()=>'<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div>').join('');
+}
 let _initRunning=false;
 const TOURNOI_CACHE='bridge_tournoi_list';
 let tournoiRun=null;
@@ -2106,6 +2111,7 @@ async function _initTournoiInner(token,valid){
   // Le cache ne contient que les noms, dates et nombres de donnes, jamais les mains.
   // Le token a été vérifié avant d'arriver ici.
   if(cached&&!list.children.length)renderTournoiList(list,sub,cached.tous,cached.counts,false);
+  else if(!cached&&!list.children.length){mvtSkeleton(list);sub.textContent='Chargement…';}
   try{
     const res=await fetch('https://api.github.com/repos/'+user+'/'+repo+'/contents/?ref=main&t='+Date.now(),
       {cache:'no-store',headers:{Accept:'application/vnd.github.v3+json',Authorization:'token '+token}});
@@ -2119,7 +2125,7 @@ async function _initTournoiInner(token,valid){
     if(!valid())return;
     const snapshot=tournoiSnapshot(files,cached);
     // Afficher les nouveaux fichiers et conserver les cartes déjà présentes.
-    renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||list.children.length>0);
+    renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||[...list.children].some(el=>el.dataset.fname));
     writeTournoiCache(snapshot);
     await Promise.all(snapshot.missing.map(async fname=>{
       try{
@@ -2137,7 +2143,7 @@ async function _initTournoiInner(token,valid){
     if(cached){
       sub.textContent='Liste en cache — actualisation indisponible';
     }else{
-      sub.textContent=e.message==='Limite API atteinte'?'Limite API GitHub atteinte.':'Impossible de charger la liste des tournois.';
+      mvtListError(list,sub,e.message==='Limite API atteinte'?'Limite API GitHub atteinte.':'Impossible de charger la liste des tournois.',initTournoi);
     }
   }
 }
@@ -2148,6 +2154,7 @@ function renderTournoiList(list,sub,tous,counts,animate=false){
   const passes=tous.filter(x=>x.date&&new Date(x.date)<today).sort((a,b)=>new Date(b.date||0)-new Date(a.date||0));
   const tries=[...futurs,...passes];
   const motion=animate&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&tournoiActive();
+  for(const node of [...list.children])if(!node.dataset.fname)node.remove();
   const existing=new Map([...list.children].map(node=>[node.dataset.fname,node]));
   const before=new Map();
   if(motion)for(const [fname,node] of existing)before.set(fname,node.getBoundingClientRect().top);
@@ -2911,14 +2918,18 @@ async function calculateManualPbn(name,bytes,stillCurrent){
   throw new Error('Calcul non confirmé. Réessaie l’import.');
   }finally{clearInterval(ticker);}
 }
-function importPBN(input) {
+async function importPBN(input) {
   const file = input.files[0];
   if (!file) return;
   if(pbnImportPending||publishRunning){input.value='';toast('Traitement déjà en cours…');return;}
   if(!/\.(pbn|dup|dlm)$/i.test(file.name)){input.value='';toast('Format non pris en charge');return;}
 
   const identity=sessionIdentity(file.name);
-  if(sessionBase&&identity.base!==sessionBase&&Object.keys(donnes).length&&!confirm('Remplacer la séance actuellement ouverte par ce nouveau fichier ?')){input.value='';return;}
+  if(sessionBase&&identity.base!==sessionBase&&Object.keys(donnes).length){
+    const confirmed=await mvtDialog('Remplacer la séance','Remplacer la séance actuellement ouverte par ce nouveau fichier ?', {ok:'Remplacer',danger:true});
+    if(input.files[0]!==file)return;
+    if(!confirmed||pbnImportPending||publishRunning||!hasValidGhToken()){input.value='';return;}
+  }
   // Publier doit attendre la lecture et, si nécessaire, le calcul DDS.
   const generation=++pbnImportGeneration;
   const stillCurrent=()=>generation===pbnImportGeneration;
@@ -2995,6 +3006,7 @@ function importPBN(input) {
 async function clearAll() {
   if(pbnImportPending||publishRunning){toast('Traitement déjà en cours…');return;}
   if (!await mvtDialog('Effacer les donnes','Effacer toutes les donnes de la séance ouverte ?', {ok:'Effacer',danger:true})) return;
+  if(!hasValidGhToken()||pbnImportPending||publishRunning)return;
   donnes = {};
   buildTable();
   toast('Données effacées');
@@ -3036,10 +3048,6 @@ function mvtDialog(title,message,{initial=null,ok='Confirmer',danger=false}={}){
     if(initial!==null){input.focus();input.select();}
     else dialog.querySelector('button[value="cancel"]').focus();
   });
-}
-function mvtSkeleton(list){
-  if(list.children.length)return;
-  list.innerHTML=Array.from({length:3},()=>'<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div>').join('');
 }
 function mvtListError(list,sub,message,retry){
   sub.textContent=message;
@@ -4553,7 +4561,8 @@ async function uploadSelf(){
   const token = localStorage.getItem('gh_token')||'';
   if(!token || !hasValidGhToken()){ openTokenModal(); return; }
   const {owner:user, repo}=getAppGhContext();
-  if(!confirm('Mettre à jour index.html sur '+user+'/'+repo+' ?')) return;
+  if(!await mvtDialog('Mettre à jour MVT','Mettre à jour index.html sur '+user+'/'+repo+' ?', {ok:'Mettre à jour'}))return;
+  if(!hasValidGhToken())return;
   try{
     let html;
     if(location.protocol === 'file:'){
