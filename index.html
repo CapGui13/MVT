@@ -1166,7 +1166,7 @@ function ghPath(path){
   return String(path||'').split('/').map(encodeURIComponent).join('/');
 }
 
-async function ghReadFileBytes(path,ref='main'){
+async function ghReadFileBytes(path,ref='main',onVersion=null){
   const token=(localStorage.getItem('gh_token')||'').trim();
   if(!token || !hasValidGhToken()) throw new Error('Accès arbitre requis.');
   const {owner,repo}=getGhContext();
@@ -1178,20 +1178,88 @@ async function ghReadFileBytes(path,ref='main'){
   const data=await res.json();
   if((localStorage.getItem('gh_token')||'').trim()!==token||!hasValidGhToken())throw new Error('Accès arbitre modifié.');
   if(!data || !data.content) throw new Error('Contenu GitHub indisponible.');
+  if(onVersion)onVersion(data.sha||null);
   const bin=atob(String(data.content).replace(/\n/g,''));
   return Uint8Array.from(bin,c=>c.charCodeAt(0));
 }
 
-async function ghReadTextFile(path,ref='main'){
-  const bytes=await ghReadFileBytes(path,ref);
+async function ghReadTextFile(path,ref='main',onVersion=null){
+  const bytes=await ghReadFileBytes(path,ref,onVersion);
   let text=new TextDecoder('utf-8').decode(bytes);
   if(text.includes('\uFFFD')) text=new TextDecoder('iso-8859-1').decode(bytes);
   return text;
 }
 
-async function ghReadJsonFile(path,ref='main'){
-  return JSON.parse(await ghReadTextFile(path,ref));
+async function ghReadJsonFile(path,ref='main',onVersion=null){
+  return JSON.parse(await ghReadTextFile(path,ref,onVersion));
 }
+
+// Cache privé en mémoire uniquement, identifié par token et SHA de la liste récente.
+const sessionJsonCache=new Map(),sessionJsonPending=new Map();
+let sessionDirectory={token:null,at:0,versions:new Map()};
+let loadedSessionRevision=null;
+const SESSION_DIRECTORY_TTL=30000;
+function clearSessionJsonCache(){
+  sessionJsonCache.clear();sessionJsonPending.clear();
+  sessionDirectory={token:null,at:0,versions:new Map()};
+  loadedSessionRevision=null;
+}
+function forgetSessionJson(fname){
+  sessionJsonCache.delete(fname);sessionJsonPending.delete(fname);
+  sessionDirectory.versions.delete(fname);
+}
+function rememberSessionDirectory(files){
+  if(!hasValidGhToken())return;
+  const token=getToken();
+  if(sessionDirectory.token!==token)clearSessionJsonCache();
+  const versions=new Map(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.json$/i.test(f.name)&&f.sha).map(f=>[f.name,f.sha]));
+  sessionDirectory={token,at:Date.now(),versions};
+  for(const [name,entry] of sessionJsonCache)if(versions.get(name)!==entry.sha)sessionJsonCache.delete(name);
+}
+function currentSessionVersion(fname){
+  if(!hasValidGhToken()||sessionDirectory.token!==getToken()||Date.now()-sessionDirectory.at>SESSION_DIRECTORY_TTL)return null;
+  return sessionDirectory.versions.get(fname)||null;
+}
+function readSessionJson(fname){
+  const token=getToken();
+  if(!hasValidGhToken())return Promise.reject(new Error('Accès arbitre requis.'));
+  const sha=currentSessionVersion(fname),cached=sessionJsonCache.get(fname);
+  if(sha&&cached?.sha===sha&&cached.token===token){
+    sessionJsonCache.delete(fname);sessionJsonCache.set(fname,cached);
+    return Promise.resolve({data:JSON.parse(cached.text),sha});
+  }
+  const pending=sessionJsonPending.get(fname);
+  if(pending&&pending.token===token&&pending.sha===sha)return pending.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
+  const entry={token,sha,promise:null};
+  let actualSha=null;
+  entry.promise=ghReadJsonFile(fname,'main',v=>actualSha=v).then(data=>{
+    if(!hasValidGhToken()||getToken()!==token||sessionJsonPending.get(fname)!==entry)throw new Error('Lecture remplacée.');
+    const result={token,sha:actualSha,text:JSON.stringify(data)};
+    if(actualSha&&currentSessionVersion(fname)===actualSha){
+      sessionJsonCache.delete(fname);sessionJsonCache.set(fname,result);
+      while(sessionJsonCache.size>12)sessionJsonCache.delete(sessionJsonCache.keys().next().value);
+    }
+    return result;
+  }).finally(()=>{if(sessionJsonPending.get(fname)===entry)sessionJsonPending.delete(fname);});
+  sessionJsonPending.set(fname,entry);
+  return entry.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
+}
+function warmSessionJson(fname){
+  if(!fname||!currentSessionVersion(fname))return;
+  if(sessionJsonPending.has(fname)||sessionJsonCache.get(fname)?.sha===currentSessionVersion(fname))return;
+  if(sessionJsonPending.size>=4)return;
+  void readSessionJson(fname).catch(()=>{});
+}
+function warmVisibleSessions(names){
+  for(const name of names.slice(0,4))warmSessionJson(name);
+}
+function sessionExpectedSha(fname){
+  return loadedSessionRevision?.fname===fname&&loadedSessionRevision.token===getToken()?loadedSessionRevision.sha:null;
+}
+function recordSessionRevision(fname,sha){
+  loadedSessionRevision={fname,sha,token:getToken()};
+}
+
 
 // Token GitHub : clé du mode arbitre et seul moyen de lire les donnes privées (json/pbn)
 function hasGhToken(){ return !!(localStorage.getItem('gh_token')||'').trim(); }
@@ -1445,11 +1513,12 @@ async function saveListeDonneChip(num, field, val, el){
     if(dd&&(dd.ns||dd.eo||dd.noteNs||dd.noteEo||dd.note))sorted[n]=dd;
   });
   try{
-    const result=await ghUpload(fname,JSON.stringify(sorted,null,2));
+    const result=await ghUpload(fname,JSON.stringify(sorted,null,2),false,sessionExpectedSha(fname));
     if(!result.ok)throw new Error(result.msg||'Enregistrement non confirmé.');
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
     if(isCurrent()){
       donnesData=draft;
+      recordSessionRevision(fname,result.sha||null);
       if(document.getElementById('s-liste-donnes').classList.contains('active'))renderListeDonnes();
       toast('✓ Modification enregistrée');
     }
@@ -2137,6 +2206,7 @@ async function _initTournoiInner(token,valid){
     }
     const files=await res.json();
     if(!valid())return;
+    rememberSessionDirectory(files);
     const snapshot=tournoiSnapshot(files,cached);
     // Afficher les nouveaux fichiers et conserver les cartes déjà présentes.
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||[...list.children].some(el=>el.dataset.fname));
@@ -2146,7 +2216,7 @@ async function _initTournoiInner(token,valid){
       while(valid()&&cursor<snapshot.missing.length){
         const fname=snapshot.missing[cursor++];
         try{
-          const data=await ghReadJsonFile(fname);
+          const {data}=await readSessionJson(fname);
           if(!valid())return;
           snapshot.counts[fname]=Object.keys(data).filter(k=>/^\d+$/.test(k)).length;
         }catch(e){}
@@ -2154,6 +2224,7 @@ async function _initTournoiInner(token,valid){
     }
     await Promise.all(Array.from({length:Math.min(4,snapshot.missing.length)},countWorker));
     if(!valid())return;
+    warmVisibleSessions([...list.children].map(node=>node.dataset.fname));
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,false);
     writeTournoiCache(snapshot);
     void checkForUpdate();
@@ -2186,6 +2257,8 @@ function renderTournoiList(list,sub,tous,counts,animate=false){
       btn=document.createElement('button');btn.className='option-btn';btn.dataset.fname=fname;
       btn.innerHTML='<div style="flex:1;display:flex;align-items:center"><div class="option-main"></div><span class="tournoi-count" style="font-style:italic;font-size:12px;color:var(--text2);margin-left:8px"></span></div><span style="font-size:18px">→</span>';
       btn.onclick=()=>chargerTournoi(fname,fname,false,btn);
+      btn.onpointerenter=()=>warmSessionJson(fname);
+      btn.onpointerdown=()=>warmSessionJson(fname);
     }
     btn.querySelector('.option-main').textContent=storedSessionIdentity(fname).label;
     btn.querySelector('.tournoi-count').textContent=counts[fname]!=null?counts[fname]+' donnes':'…';
@@ -2214,11 +2287,12 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
   if(trigger?.getAttribute('aria-busy')==='true')return;
   const request=silencieux?null:beginSessionOpen('s-paires',fichier,trigger);
   try{
-    const data=await ghReadJsonFile(fichier);
+    const {data,sha}=await readSessionJson(fichier);
     if(request&&!sessionOpenIsCurrent(request))return;
     if(!hasValidGhToken())return;
     donnesData=data;
     window._donnesFichier=fichier;
+    recordSessionRevision(fichier,sha);
     // Une seule lecture du PBN, partagée avec le visualiseur.
     void prefetchSessionPbn(fichier);
     if(!silencieux){
@@ -3712,7 +3786,7 @@ function bytesToBase64(bytes){
   return btoa(binary);
 }
 
-async function ghUpload(fname, fileContent, isBinary=false){
+async function ghUpload(fname, fileContent, isBinary=false, expectedSha=null){
   const token = getToken();
   if(!token || !hasValidGhToken()) return {ok:false, msg:'Accès arbitre requis'};
   const apiUrl = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${ghPath(fname)}`;
@@ -3727,6 +3801,7 @@ async function ghUpload(fname, fileContent, isBinary=false){
     if(check.ok){ const data=await check.json(); sha=data.sha; }
     else if(check.status===401){ markGhTokenBad(); return {ok:false,msg:'Token GitHub invalide'}; }
     else if(check.status!==404)return {ok:false,msg:'GitHub : erreur '+check.status};
+    if(expectedSha&&sha!==expectedSha)return {ok:false,msg:'Séance modifiée depuis son ouverture. Rouvre-la avant de publier.'};
   }catch(e){
     return {ok:false,msg:'Connexion GitHub impossible'};
   }
@@ -3741,6 +3816,7 @@ async function ghUpload(fname, fileContent, isBinary=false){
   }
 
   if(getToken()!==token||!hasValidGhToken())return {ok:false,msg:'Accès arbitre modifié'};
+  if(isSessionFile(fname)&&/\.json$/i.test(fname))forgetSessionJson(fname);
   const body = {message:`Ajout ${fname}`, content:encoded, branch:GH_BRANCH};
   if(sha) body.sha = sha;
   try{
@@ -3841,12 +3917,13 @@ async function publish(){
     }
 
     if(publishButton)publishButton.textContent='Envoi du JSON…';
-    const jsonResult = await ghUpload(jsonFname, jsonStr);
+    const jsonResult = await ghUpload(jsonFname, jsonStr,false,sessionExpectedSha(jsonFname));
     if(!jsonResult.ok){
       toast(hasLocalPbn ? `✓ PBN publié, ✕ JSON : ${jsonResult.msg}` : `✕ JSON : ${jsonResult.msg}`);
       return;
     }
 
+    recordSessionRevision(jsonFname,jsonResult.sha||null);
     const expected = hasLocalPbn ? [jsonFname,pbnFname] : [jsonFname];
     if(publishButton)publishButton.textContent='Vérification…';
     const verify = await ghVerifyFiles(expected);
@@ -4187,6 +4264,7 @@ async function loadDeleteList(){
     if(!res.ok) throw new Error(`Erreur ${res.status}`);
     const files=await res.json();
     if(!valid())return;
+    rememberSessionDirectory(files);
     const donneFiles=files
       .filter(f=>f.type==='file'&&isSessionFile(f.name))
       .sort((a,b)=>b.name.localeCompare(a.name));
@@ -4223,7 +4301,7 @@ async function loadDeleteList(){
       const downloadBtn = pbnFile
         ? `<button onclick="event.stopPropagation();downloadPbn('g${i}',this)" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
-      html+=`<div id="dg${i}" data-signature="${escapeHtml(signature)}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)">
+      html+=`<div id="dg${i}" data-signature="${escapeHtml(signature)}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)" onpointerenter="warmSessionJson(window._delMap?.['g${i}']?.fname)" onpointerdown="warmSessionJson(window._delMap?.['g${i}']?.fname)">
         <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
           <div class="option-main">${escapeHtml(label)}</div>
           <div class="option-detail">${[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')}</div>
@@ -4237,6 +4315,7 @@ async function loadDeleteList(){
     });
     reconcileDeleteRows(list,html);
     window._delMap=nextMap;
+    warmVisibleSessions(Object.values(nextMap).map(g=>g.fname).filter(Boolean));
   }catch(e){
     if(!valid())return;
     mvtListError(list,sub,'Actualisation impossible : '+e.message,loadDeleteList);
@@ -4357,6 +4436,8 @@ async function renameGroup(id,button=null){
     if(Object.hasOwn(names,window._donnesFichier))window._donnesFichier=names[window._donnesFichier];
     if(sessionBase===group.base){sessionBase=next;showSessionName();}
     try{_visuCache={};pendingPbnReads.clear();}catch(e){}
+    for(const fname of Object.keys(names))forgetSessionJson(fname);
+    if(loadedSessionRevision&&Object.hasOwn(names,loadedSessionRevision.fname))loadedSessionRevision.fname=names[loadedSessionRevision.fname];
     toast('✓ Séance renommée');
     await loadDeleteList();
   }catch(e){
@@ -4417,7 +4498,7 @@ async function delGroup(id){
     if(el){if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate){await el.animate([{opacity:.4},{opacity:0}],{duration:180}).finished.catch(()=>{});}el.remove();}
     if(window._delMap[id]===g)delete window._delMap[id];
     deleteListGeneration++;
-    if(g.fname)invalidateSessionPbn(g.fname);
+    if(g.fname){invalidateSessionPbn(g.fname);forgetSessionJson(g.fname);}
     toast('✓ Séance supprimée');
     void loadDeleteList();
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
@@ -4431,6 +4512,7 @@ async function delGroup(id){
 function openGen2Fresh(){
   if(!hasValidGhToken()) return;
   cancelSessionOpen();
+  loadedSessionRevision=null;
   donnes={};
   resetLocalPbn();
   window._donnesFichier=null;
@@ -4447,13 +4529,14 @@ async function openGen2FromFile(id,trigger=null){
   if(!hasValidGhToken()){syncHomeToAccess();return;}
   const request=beginSessionOpen('s-gen2',g.fname,trigger);
   try{
-    const data=await ghReadJsonFile(g.fname);
+    const {data,sha}=await readSessionJson(g.fname);
     if(!sessionOpenIsCurrent(request))return;
     // Réinitialiser les donnes
     donnes={};
     resetLocalPbn();
     // Le PBN correspondant partage le même nom de base que le JSON (donnesYYYY-MM-DD.pbn)
     window._donnesFichier=g.fname;
+    recordSessionRevision(g.fname,sha);
     void prefetchSessionPbn(g.fname);
     sessionBoardCount = sessionBoardLimit(data);
     Object.keys(data).forEach(k=>{
@@ -4542,6 +4625,7 @@ function clearPrivateSessionData(){
   try{cancelSessionOpen();}catch(e){}
   try{deleteListGeneration++;}catch(e){}
   try{chipSaveBusy=null;}catch(e){}
+  try{clearSessionJsonCache();}catch(e){}
   try{document.getElementById('mvt-dialog')?.close('cancel');}catch(e){}
   try{const el=document.getElementById('par-toast');el.classList.remove('show');el.textContent='';}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
