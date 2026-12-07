@@ -2193,17 +2193,8 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
     if(!hasValidGhToken())return;
     donnesData=data;
     window._donnesFichier=fichier;
-    // Préchargement du PBN en arrière-plan, toujours via l'API privée GitHub.
-    (async ()=>{
-      try{
-        const pbnFname=fichier.replace(/\.json$/i,'.pbn');
-        const cacheKey='gh:'+pbnFname;
-        if(!_visuCache[cacheKey]){
-          const text=await ghReadTextFile(pbnFname);
-          _visuCache[cacheKey]=visuParsePBN(text);
-        }
-      }catch(e){}
-    })();
+    // Une seule lecture du PBN, partagée avec le visualiseur.
+    void prefetchSessionPbn(fichier);
     if(!silencieux){
       const sub=document.getElementById('tournoi-sub');
       sub.textContent='✓ '+Object.keys(donnesData).filter(k=>!isNaN(parseInt(k))).length+' donnes chargées';
@@ -3824,7 +3815,7 @@ async function publish(){
       return;
     }
 
-    if(hasLocalPbn) toast(`✓ ${jsonFname} + ${pbnFname} publiés et vérifiés`);
+    if(hasLocalPbn){invalidateSessionPbn(pbnFname);toast(`✓ ${jsonFname} + ${pbnFname} publiés et vérifiés`);}
     else toast(`✓ ${jsonFname} publié et vérifié sur ${GH_OWNER}/${GH_REPO}`);
 
     try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
@@ -4320,7 +4311,7 @@ async function renameGroup(id){
     }catch(e){}
     if(Object.hasOwn(names,window._donnesFichier))window._donnesFichier=names[window._donnesFichier];
     if(sessionBase===group.base){sessionBase=next;showSessionName();}
-    try{_visuCache={};}catch(e){}
+    try{_visuCache={};pendingPbnReads.clear();}catch(e){}
     toast('✓ Séance renommée');
     await loadDeleteList();
   }catch(e){
@@ -4379,6 +4370,7 @@ async function delGroup(id){
     if(el){if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate){await el.animate([{opacity:.4},{opacity:0}],{duration:180}).finished.catch(()=>{});}el.remove();}
     if(window._delMap[id]===g)delete window._delMap[id];
     deleteListGeneration++;
+    if(g.fname)invalidateSessionPbn(g.fname);
     toast('✓ Séance supprimée');
     void loadDeleteList();
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
@@ -4415,6 +4407,7 @@ async function openGen2FromFile(id,trigger=null){
     resetLocalPbn();
     // Le PBN correspondant partage le même nom de base que le JSON (donnesYYYY-MM-DD.pbn)
     window._donnesFichier=g.fname;
+    void prefetchSessionPbn(g.fname);
     sessionBoardCount = sessionBoardLimit(data);
     Object.keys(data).forEach(k=>{
       const n=parseInt(k);
@@ -4503,7 +4496,7 @@ function clearPrivateSessionData(){
   donnesData={};
   window._donnesFichier=null;
   window._delMap={};
-  try{ _visuCache={}; }catch(e){}
+  try{ _visuCache={}; pendingPbnReads.clear(); }catch(e){}
   try{ donnes={}; resetLocalPbn(); }catch(e){}
   try{ visuDeals=[]; visuIdx=0; par63Cache=null; par63Generation++; }catch(e){}
 
@@ -4613,6 +4606,31 @@ const vEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/
 let visuDeals = [], visuIdx = 0;
 
 let _visuCache = {};
+const pendingPbnReads=new Map();
+function invalidateSessionPbn(fname){
+  const key='gh:'+fname.replace(/\.json$/i,'.pbn');
+  delete _visuCache[key];pendingPbnReads.delete(key);
+}
+function readSessionPbn(fname){
+  const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,token=getToken();
+  if(!hasValidGhToken())return Promise.reject(new Error('Accès arbitre requis.'));
+  if(_visuCache[key])return Promise.resolve(_visuCache[key]);
+  const pending=pendingPbnReads.get(key);
+  if(pending&&pending.token===token)return pending.promise;
+  const entry={token,promise:null};
+  entry.promise=ghReadTextFile(path).then(text=>{
+    if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
+    const deals=visuParsePBN(text);
+    _visuCache[key]=deals;
+    return deals;
+  }).finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
+  pendingPbnReads.set(key,entry);
+  return entry.promise;
+}
+function prefetchSessionPbn(fname){
+  invalidateSessionPbn(fname);
+  return readSessionPbn(fname).catch(()=>null);
+}
 let par63Cache=null, par63Generation=0;
 /* V56 — read-only, exact target cache. No DDS/browser network. */
 (function(root){'use strict';
@@ -4660,19 +4678,11 @@ async function openVisu(boardNum) {
   try {
     if(fname) {
       // Cas normal : PBN privé lu via l'API GitHub authentifiée.
-      const pbnFname = fname.replace('.json', '.pbn');
-      const cacheKey = 'gh:' + pbnFname;
-
-      if(_visuCache[cacheKey]) {
-        visuDeals = _visuCache[cacheKey];
-      } else {
-        if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
-        document.getElementById('visu-content').innerHTML = '<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div><div style="color:var(--text2);text-align:center;padding:1rem;" role="status">Chargement des donnes…</div>';
-        const text = await ghReadTextFile(pbnFname);
-        if(!isCurrent())return;
-        visuDeals = visuParsePBN(text);
-        _visuCache[cacheKey] = visuDeals;
-      }
+      const key='gh:'+fname.replace(/\.json$/i,'.pbn');
+      if(!_visuCache[key])document.getElementById('visu-content').innerHTML = '<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div><div style="color:var(--text2);text-align:center;padding:1rem;" role="status">Chargement des donnes…</div>';
+      const deals=await readSessionPbn(fname);
+      if(!isCurrent())return;
+      visuDeals=deals;
     } else if(pbnFile) {
       // Cas "PAR des donnes" : PBN importé localement depuis le PC, déjà en mémoire
       visuDeals = visuParsePBN(pbnFile);
