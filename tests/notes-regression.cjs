@@ -157,7 +157,7 @@ assert.ok(dataStart>=0 && dataEnd>dataStart && noteStart>=0 && noteEnd>noteStart
 const model={1:{ns:'3SA',eo:'',noteNs:'ancien',noteEo:''}};
 const preview={innerHTML:''};
 const rowClasses=new Set(['has-note']), mainClasses=new Set(['has-note']);
-const classes=set=>({toggle(key,on){if(on)set.add(key);else set.delete(key);}});
+const classes=set=>({contains:k=>set.has(k),toggle(key,on){if(on)set.add(key);else set.delete(key);}});
 const movingClasses=new Set();
 let motion=null;
 const panel={
@@ -166,7 +166,7 @@ const panel={
   contains:()=>false,
   animate(keys,options){motion={keys,options,onfinish:null,cancel(){}};return motion;}
 };
-const details={open:false,isConnected:true,querySelector(selector){return selector==='.mobile-note-motion'?panel:null;}}; let focused=false;
+const details={...panel,open:false,isConnected:true,getBoundingClientRect:()=>({height:220}),querySelector(selector){return selector==='.mobile-note-motion'?panel:null;}}; let focused=false;
 const nodes={
   'tr-1':{classList:classes(mainClasses)},
   'noterow-1':{classList:classes(rowClasses),querySelector(selector){return selector==='details'?details:preview;}},
@@ -193,7 +193,7 @@ let stopped=false;open(1,{stopPropagation(){stopped=true;}});
 assert.ok(stopped&&!focused&&details.open&&rowClasses.has('note-open')&&mainClasses.has('note-open'));
 assert.equal(motion.options.duration,340);
 assert.equal(motion.keys[0].height,'0px');
-assert.equal(motion.keys[1].height,'180px');
+assert.equal(motion.keys[1].height,'220px','Une note vide anime aussi le résumé');
 assert.ok(movingClasses.has('note-moving'));
 motion.onfinish();
 assert.ok(!movingClasses.has('note-moving'));
@@ -203,6 +203,15 @@ assert.equal(motion.keys[1].height,'0px');
 motion.onfinish();
 assert.ok(!details.open);
 assert.ok(!rowClasses.has('note-open')&&!mainClasses.has('note-open'));
+// Avec une note présente, le résumé reste en place : seuls les champs bougent.
+nodes['mobile-note-ns-1'].value='note existante';
+edit(1,'noteNs',nodes['mobile-note-ns-1']);
+open(1,{stopPropagation(){}});
+assert.equal(motion.keys[1].height,'180px');
+motion.onfinish();
+validate(1);
+motion.onfinish();
+assert.ok(rowClasses.has('has-note')&&!rowClasses.has('note-open'));
 assert.equal(model[1].ns,'3SA');
 nodes['note-ns-1'].value='PC';
 edit(1,'noteNs',nodes['note-ns-1']);
