@@ -365,8 +365,8 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 #s-visu #par63-tile{position:absolute;inset:0 auto 0 0;width:calc(25% + 5px);display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:3px;padding:2px 1px;border:0;border-radius:8px;background:transparent;color:#f0ebe0;cursor:pointer;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
 #s-visu #par63-tile[hidden],#s-visu #par63-details[hidden]{display:none!important}
 #s-visu .par63-line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:2px;white-space:nowrap;font-size:clamp(9px,2.7vw,13px);letter-spacing:-.3px}#s-visu .par63-side{font-weight:550;opacity:.85}#s-visu .par63-contract{font-weight:750;white-space:nowrap;letter-spacing:-.3px}
-#s-visu .par63-note{font-size:inherit;font-weight:650;white-space:nowrap;text-align:right}#s-visu .par63-group+.par63-group{border-top:1px solid var(--border);padding-top:5px}
-#s-visu .par63-note[data-band=easy]{color:#b3edbd}#s-visu .par63-note[data-band=medium]{color:#f7d88d}#s-visu .par63-note[data-band=hard]{color:#ffb0a1}#s-visu .par63-note[data-band=unknown]{color:#abc0ae}
+#s-visu .par63-note{font-size:inherit;font-weight:650;white-space:nowrap;text-align:right;min-width:3.5ch}#s-visu .par63-group+.par63-group{border-top:1px solid var(--border);padding-top:5px}
+#s-visu .par63-note[data-state=pending]{opacity:.85}#s-visu .par63-note[data-state=unavailable]{opacity:.7}
 #s-visu #par63-details{margin-top:8px;border:1px solid var(--border);background:var(--bg2);border-radius:8px;padding:10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:5px}
 #s-visu #par63-details select{max-width:100%;font-size:14px;background:var(--bg2);color:var(--text);border:1px solid var(--border);padding:4px}
 </style>
@@ -1249,7 +1249,7 @@ function rememberSessionDirectory(files){
   if(!hasValidGhToken())return;
   const token=getToken();
   if(sessionDirectory.token!==token)clearSessionJsonCache();
-  const versions=new Map(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.json$/i.test(f.name)&&f.sha).map(f=>[f.name,f.sha]));
+  const versions=new Map(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&f.sha).map(f=>[f.name,f.sha]));
   sessionDirectory={token,at:Date.now(),versions};
   for(const [name,entry] of sessionJsonCache)if(versions.get(name)!==entry.sha)sessionJsonCache.delete(name);
 }
@@ -1561,6 +1561,7 @@ async function saveListeDonneChip(num, field, val, el){
     if(isCurrent()){
       donnesData=draft;
       recordSessionRevision(fname,result.sha||null);
+      if(field==='ns'||field==='eo')staleSessionDifficulty(fname);
       if(document.getElementById('s-liste-donnes').classList.contains('active'))renderListeDonnes();
       toast('✓ Modification enregistrée');
     }
@@ -1653,6 +1654,7 @@ function goTo(to){
   const screens=appScreens;
   const current=screens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current===to)return;
+  if(current==='s-visu')stopDifficultyRefresh();
   if(current==='s-tournoi'||current==='s-delete')stopMobileSessionPrefetch();
   if(current){
     screenScrollPos[current]=window.scrollY;
@@ -1669,6 +1671,7 @@ function goBack(){
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
   const prev=navHistory.pop();
+  if(current==='s-visu')stopDifficultyRefresh();
   if(current==='s-tournoi'||current==='s-delete')stopMobileSessionPrefetch();
   const target=document.getElementById(prev);
   target.classList.add('active');
@@ -3990,6 +3993,7 @@ async function publish(){
     }
 
     recordSessionRevision(jsonFname,jsonResult.sha||null);
+    staleSessionDifficulty(jsonFname);
     const expected = hasLocalPbn ? [jsonFname,pbnFname] : [jsonFname];
     if(publishButton)publishButton.textContent='Vérification…';
     const verify = await ghVerifyFiles(expected);
@@ -3998,7 +4002,7 @@ async function publish(){
       return;
     }
 
-    if(hasLocalPbn){invalidateSessionPbn(pbnFname);toast(`✓ ${jsonFname} + ${pbnFname} publiés et vérifiés`);}
+    if(hasLocalPbn){invalidateSessionPbn(pbnFname);invalidateSessionDifficulty(pbnFname);toast(`✓ ${jsonFname} + ${pbnFname} publiés et vérifiés`);}
     else toast(`✓ ${jsonFname} publié et vérifié sur ${GH_OWNER}/${GH_REPO}`);
 
     try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
@@ -4501,7 +4505,7 @@ async function renameGroup(id,button=null){
     }catch(e){}
     if(Object.hasOwn(names,window._donnesFichier))window._donnesFichier=names[window._donnesFichier];
     if(sessionBase===group.base){sessionBase=next;showSessionName();}
-    try{_visuCache={};pendingPbnReads.clear();}catch(e){}
+    try{_visuCache={};pendingPbnReads.clear();pbnCacheMeta.clear();clearDifficultySessionCache();}catch(e){}
     for(const fname of Object.keys(names))forgetSessionJson(fname);
     if(loadedSessionRevision&&Object.hasOwn(names,loadedSessionRevision.fname))loadedSessionRevision.fname=names[loadedSessionRevision.fname];
     toast('✓ Séance renommée');
@@ -4564,7 +4568,7 @@ async function delGroup(id){
     if(el){if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&el.animate){await el.animate([{opacity:.4},{opacity:0}],{duration:180}).finished.catch(()=>{});}el.remove();}
     if(window._delMap[id]===g)delete window._delMap[id];
     deleteListGeneration++;
-    if(g.fname){invalidateSessionPbn(g.fname);forgetSessionJson(g.fname);}
+    if(g.fname){invalidateSessionPbn(g.fname);invalidateSessionDifficulty(g.fname);forgetSessionJson(g.fname);}
     toast('✓ Séance supprimée');
     void loadDeleteList();
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
@@ -4704,7 +4708,7 @@ function clearPrivateSessionData(){
   donnesData={};
   window._donnesFichier=null;
   window._delMap={};
-  try{ _visuCache={}; pendingPbnReads.clear(); }catch(e){}
+  try{ _visuCache={}; pendingPbnReads.clear(); pbnCacheMeta.clear(); clearDifficultySessionCache(); }catch(e){}
   try{ donnes={}; resetLocalPbn(); }catch(e){}
   try{ visuDeals=[]; visuIdx=0; par63Cache=null; par63Generation++; }catch(e){}
 
@@ -4821,34 +4825,108 @@ const vEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/
 let visuDeals = [], visuIdx = 0, visuSessionRows = {};
 
 let _visuCache = {};
-const pendingPbnReads=new Map();
+const pbnCacheMeta=new Map(),pendingPbnReads=new Map();
 function invalidateSessionPbn(fname){
   const key='gh:'+fname.replace(/\.json$/i,'.pbn');
-  delete _visuCache[key];pendingPbnReads.delete(key);
+  delete _visuCache[key];pbnCacheMeta.delete(key);pendingPbnReads.delete(key);
 }
 function readSessionPbn(fname){
   const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,token=getToken();
   if(!hasValidGhToken())return Promise.reject(new Error('Accès arbitre requis.'));
-  if(_visuCache[key])return Promise.resolve(_visuCache[key]);
+  const sha=currentSessionVersion(path),meta=pbnCacheMeta.get(key);
+  if(_visuCache[key]&&meta?.token===token&&(!sha||sha===meta.sha))return Promise.resolve(_visuCache[key]);
+  if(_visuCache[key])invalidateSessionPbn(fname);
   const pending=pendingPbnReads.get(key);
-  if(pending&&pending.token===token)return pending.promise;
-  const entry={token,promise:null};
-  entry.promise=ghReadTextFile(path).then(text=>{
+  if(pending&&pending.token===token&&(!sha||pending.sha===sha))return pending.promise;
+  const entry={token,sha,promise:null};let actualSha=null;
+  entry.promise=ghReadTextFile(path,'main',v=>actualSha=v).then(text=>{
     if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
     const deals=visuParsePBN(text);
-    _visuCache[key]=deals;
+    _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
     const keys=Object.keys(_visuCache);
-    if(keys.length>8)delete _visuCache[keys[0]];
+    if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
     return deals;
   }).finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
   pendingPbnReads.set(key,entry);
   return entry.promise;
 }
 function prefetchSessionPbn(fname){
-  invalidateSessionPbn(fname);
+  void prefetchSessionDifficulty(fname);
+  const path=difficultyName(fname),key='gh:'+path,meta=pbnCacheMeta.get(key),sha=currentSessionVersion(path);
+  if(meta&&((sha&&meta.sha!==sha)||(!sha&&Date.now()-meta.at>120000)))invalidateSessionPbn(fname);
   return readSessionPbn(fname).catch(()=>null);
 }
 let par63Cache=null, par63Generation=0;
+/* V77 — cache privé de difficulté, partagé par toute la séance. */
+function createDifficultyStore(request,validScope,now=()=>Date.now()){
+ const entries=new Map(),pending=new Map();
+ function peek(name,scope){
+  if(!validScope(scope))return null;
+  const e=entries.get(name);if(!e||e.scope!==scope)return null;
+  entries.delete(name);entries.set(name,e);return e;
+ }
+ function cancel(name){const p=pending.get(name);if(p){pending.delete(name);p.controller.abort();}}
+ function put(name,e){entries.delete(name);entries.set(name,e);while(entries.size>8)entries.delete(entries.keys().next().value);return e;}
+ function read(name,scope,maxAge=120000){
+  if(!name||!validScope(scope))return Promise.resolve(null);
+  const old=peek(name,scope),p=pending.get(name);
+  if(p&&p.scope===scope)return p.promise;
+  if(old&&now()-old.at<maxAge)return Promise.resolve(old);
+  if(p)cancel(name);
+  const job={scope,controller:new AbortController(),promise:null};
+  pending.set(name,job);
+  job.promise=Promise.resolve().then(()=>request(name,scope,old,job.controller.signal)).catch(()=>({status:'error'})).then(result=>{
+   if(pending.get(name)!==job||!validScope(scope))return null;
+   const at=now();
+   if(result.status==='ok')return put(name,{scope,at,status:'ok',cache:result.cache,sha:result.sha,etag:result.etag});
+   if(result.status==='unchanged'&&old)return put(name,{...old,at,status:'ok'});
+   // Une panne de réseau ne fait jamais disparaître les notes déjà validées.
+   return put(name,{...old,scope,at,status:result.status,cache:old?.cache||null});
+  }).finally(()=>{if(pending.get(name)===job)pending.delete(name);});
+  return job.promise;
+ }
+ return {peek,read,stale(name){cancel(name);const e=entries.get(name);if(e)e.at=-Infinity;},forget(name){cancel(name);entries.delete(name);},clear(){for(const name of pending.keys())cancel(name);entries.clear();}};
+}
+function difficultyScope(){
+ if(!hasValidGhToken())return null;
+ const {owner,repo}=getGhContext();return JSON.stringify([owner,repo,getToken()]);
+}
+function difficultyName(fname){return fname?fname.replace(/\.json$/i,'.pbn'):'';}
+const difficultyStore=createDifficultyStore((name,scope,old,signal)=>MVTPar63.requestSidecar(name,scope,old,signal),scope=>!!scope&&scope===difficultyScope());
+function prefetchSessionDifficulty(fname){
+ const name=difficultyName(fname),scope=difficultyScope();if(!name||!scope)return Promise.resolve(null);
+ return difficultyStore.read(name,scope,120000);
+}
+function invalidateSessionDifficulty(fname){difficultyStore.forget(difficultyName(fname));}
+function staleSessionDifficulty(fname){difficultyStore.stale(difficultyName(fname));}
+let par63Entry=null,par63RefreshTimer=null;
+function stopDifficultyRefresh(){if(par63RefreshTimer!==null){clearTimeout(par63RefreshTimer);par63RefreshTimer=null;}}
+function clearDifficultySessionCache(){stopDifficultyRefresh();difficultyStore.clear();par63Entry=null;}
+function difficultySessionPending(deals,rows,cache){
+ return deals.some(d=>MVTPar63.groups(d,cache,rows?.[Number(d.Board)]||{}).some(g=>g.pending));
+}
+function scheduleDifficultyRefresh(){
+ stopDifficultyRefresh();
+ if(document.hidden||!document.getElementById('s-visu')?.classList.contains('active')||!window._donnesFichier||!difficultyScope())return;
+ if(!difficultySessionPending(visuDeals,visuSessionRows,par63Cache))return;
+ const generation=par63Generation,name=difficultyName(window._donnesFichier),scope=difficultyScope();
+ par63RefreshTimer=setTimeout(()=>{
+  par63RefreshTimer=null;
+  if(document.hidden||generation!==par63Generation||scope!==difficultyScope()||name!==difficultyName(window._donnesFichier)||!document.getElementById('s-visu')?.classList.contains('active'))return;
+  void difficultyStore.read(name,scope,25000).then(entry=>{
+   if(generation!==par63Generation||scope!==difficultyScope()||name!==difficultyName(window._donnesFichier)||!document.getElementById('s-visu')?.classList.contains('active'))return;
+   applyVisuDifficulty(entry);scheduleDifficultyRefresh();
+  });
+ },par63Entry?.status==='error'?60000:30000);
+}
+function applyVisuDifficulty(entry){
+ if(!entry)return;
+ const changed=par63Cache!==entry.cache||par63Entry?.status!==entry.status;
+ par63Entry=entry;par63Cache=entry.cache;
+ if(changed&&visuDeals[visuIdx])MVTPar63.mount(document.getElementById('visu-content'),visuDeals[visuIdx],par63Cache,visuSessionRow(visuDeals[visuIdx]),entry.status);
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopDifficultyRefresh();else scheduleDifficultyRefresh();});
+
 /* V56 — read-only, exact target cache. No DDS/browser network. */
 (function(root){'use strict';
 const P='NESW',S='SHDC',R='23456789TJQKA';
@@ -4891,27 +4969,67 @@ const MVTPar63 = (()=>{
  }
  function groups(d,cache,row){
   const m=new Map();for(const c of candidates(d,cache,row)){const k=c.side+'|'+c.contract;if(!m.has(k))m.set(k,{side:c.side,contract:c.contract,choices:[]});m.get(k).choices.push(c);}
-  return [...m.values()].map(g=>{const complete=g.choices.every(c=>!!c.r);const valid=g.choices.filter(c=>Number.isInteger(c.r?.note)).sort((a,b)=>a.r.note-b.r.note);return {...g,note:complete&&valid.length?valid[0].r.note:null,best:complete&&valid.length?valid[0].seat:null};});
+  return [...m.values()].map(g=>{const complete=g.choices.every(c=>!!c.r);const valid=g.choices.filter(c=>Number.isInteger(c.r?.note)).sort((a,b)=>a.r.note-b.r.note);return {...g,pending:g.choices.some(c=>c.seat&&!c.r),note:complete&&valid.length?valid[0].r.note:null,best:complete&&valid.length?valid[0].seat:null};});
  }
  function readSidecar(data){if(!data||data.version!==55||!Array.isArray(data.entries)||data.entries.length>2000)throw Error('Cache de difficulté invalide');return MVTDifficultyCache56.create(data.entries);}
- async function fetchSidecar(path,token){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);try{const {owner,repo}=getGhContext();const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath('difficulty-v55/'+path+'.json')}?ref=main&t=${Date.now()}`;const r=await fetch(url,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'},signal:controller.signal});if(!r.ok)return null;const body=await r.json();if(typeof body.content!=='string'||body.content.length>2000000)return null;const bytes=Uint8Array.from(atob(body.content.replace(/\s/g,'')),c=>c.charCodeAt(0));return readSidecar(JSON.parse(new TextDecoder().decode(bytes)));}catch(_){return null;}finally{clearTimeout(timer);}}
- function mount(root,d,cache,row){
-  const tile=root.querySelector('#par63-tile'),panel=root.querySelector('#par63-details');if(!tile||!panel)return;
-  const gs=groups(d,cache,row);tile.replaceChildren();panel.replaceChildren();tile.hidden=!gs.length;panel.hidden=true;tile.setAttribute('aria-expanded','false');
-  if(!gs.length)return;
-  for(const g of gs){
-   const line=document.createElement('span');line.className='par63-line';
-   const side=document.createElement('span');side.className='par63-side';side.textContent=g.side;
-   const c=document.createElement('span');c.className='par63-contract';c.textContent=g.contract;
-   const n=document.createElement('span');n.className='par63-note';n.textContent=g.note===null?'—':g.note+'/10';n.dataset.band=g.note===null?'unknown':g.note<=3?'easy':g.note<=5?'medium':'hard';
-   line.append(side,c,n);tile.append(line);
-   const detail=document.createElement('div');detail.className='par63-group';const heading=document.createElement('strong');heading.textContent=g.side+' '+g.contract+(g.best?' · '+labels[g.best]:'');detail.append(heading);
-   for(const v of g.choices){const item=document.createElement('div');item.textContent=(v.seat?labels[v.seat]+' : ':'')+(v.r?.note!=null?v.r.note+'/10 · '+v.r.status:v.r?'Note indéterminée':v.seat?'Calcul non disponible':'Contrat non réalisable ou non reconnu');detail.append(item);if(v.r?.flags?.length){const x=document.createElement('div');x.textContent=v.r.flags.join(' · ');detail.append(x);}if(v.r?.evidence?.length){const x=document.createElement('div');x.textContent=v.r.evidence.map(e=>String(e.label)).join(' · ');detail.append(x);}}
-   panel.append(detail);
-  }
-  tile.title='Contrats de séance et difficulté estimée';tile.setAttribute('aria-label',gs.map(g=>g.side+' '+g.contract+' '+(g.note===null?'note indisponible':g.note+' sur 10')).join(', ')+'. Afficher les détails');tile.onclick=()=>{panel.hidden=!panel.hidden;tile.setAttribute('aria-expanded',String(!panel.hidden));};
+ async function requestSidecar(path,scope,old,signal){
+  const [owner,repo,token]=JSON.parse(scope),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
+  const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
+  try{
+   const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath('difficulty-v55/'+path+'.json')}?ref=main`;
+   const headers={Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'};
+   if(old?.etag&&old.cache)headers['If-None-Match']=old.etag;
+   const r=await fetch(url,{headers,signal:controller.signal,cache:'no-store'});
+   if(scope!==difficultyScope())return {status:'error'};
+   if(r.status===401){markGhTokenBad();return {status:'error'};}
+   if(r.status===304&&old?.cache)return {status:'unchanged'};
+   if(r.status===404)return {status:'missing'};
+   if(!r.ok)return {status:'error'};
+   const body=await r.json();if(scope!==difficultyScope()||typeof body.content!=='string'||body.content.length>2000000)return {status:'error'};
+   const etag=r.headers?.get('etag')||null,sha=body.sha||null;
+   if(sha&&sha===old?.sha&&old.cache)return {status:'ok',cache:old.cache,sha,etag};
+   const bytes=Uint8Array.from(atob(body.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
+   return {status:'ok',cache:readSidecar(JSON.parse(new TextDecoder().decode(bytes))),sha,etag};
+  }catch(_){return {status:'error'};}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
  }
- return {parts,sessionParts,candidates,groups,readSidecar,fetchSidecar,mount};
+ const palette=['#b3edbd','#b8e4a6','#c9e69b','#dce398','#f0dc91','#f7ca83','#f9b37a','#ff9e7b','#ff897e','#ff777e'];
+ function mount(root,d,cache,row,loadStatus='missing'){
+  const tile=root.querySelector('#par63-tile'),panel=root.querySelector('#par63-details');if(!tile||!panel)return;
+  const gs=groups(d,cache,row);
+  const open=!panel.hidden&&tile.getAttribute('aria-expanded')==='true';
+  const labelsKey=JSON.stringify(gs.map(g=>[g.side,g.contract]));
+  const detailsKey=JSON.stringify(gs.map(g=>[g.side,g.contract,g.note,g.best,g.choices.map(v=>[v.seat,v.r])]));
+  const same=tile.dataset.labelsKey===labelsKey&&tile.children.length===gs.length;
+  tile.hidden=!gs.length;
+  if(!gs.length){tile.replaceChildren();panel.replaceChildren();panel.hidden=true;tile.setAttribute('aria-expanded','false');tile.dataset.labelsKey=labelsKey;return;}
+  if(!same){tile.replaceChildren();tile.dataset.labelsKey=labelsKey;}
+  const format=g=>g.note!==null?g.note+'/10':g.pending&&loadStatus!=='error'?'—':'N/D';
+  for(let i=0;i<gs.length;i++){
+   const g=gs[i];let line=tile.children[i];
+   if(!same){
+    line=document.createElement('span');line.className='par63-line';
+    const side=document.createElement('span');side.className='par63-side';side.textContent=g.side;
+    const c=document.createElement('span');c.className='par63-contract';c.textContent=g.contract;
+    const n=document.createElement('span');n.className='par63-note';line.append(side,c,n);tile.append(line);
+   }
+   const n=line.children[2],value=format(g);
+   if(n.textContent!==value)n.textContent=value;
+   const color=g.note===null?'#abc0ae':palette[g.note-1];if(n.style.color!==color)n.style.color=color;
+   n.title=g.note!==null?'Difficulté estimée':g.pending?(loadStatus==='error'?'Chargement indisponible':'Calcul en attente'):'Note non déterminée';
+   n.dataset.state=g.note!==null?'ready':g.pending&&loadStatus!=='error'?'pending':'unavailable';
+  }
+  // Ne reconstruire les détails que si leur contenu évolue; garder leur état ouvert.
+  if(panel.dataset.detailsKey!==detailsKey){
+   panel.replaceChildren();panel.dataset.detailsKey=detailsKey;
+   for(const g of gs){
+    const detail=document.createElement('div');detail.className='par63-group';const heading=document.createElement('strong');heading.textContent=g.side+' '+g.contract+(g.best?' · '+labels[g.best]:'');detail.append(heading);
+    for(const v of g.choices){const item=document.createElement('div');item.textContent=(v.seat?labels[v.seat]+' : ':'')+(v.r?.note!=null?v.r.note+'/10 · '+v.r.status:v.r?'Note indéterminée':v.seat?'Calcul non disponible':'Contrat non réalisable ou non reconnu');detail.append(item);if(v.r?.flags?.length){const x=document.createElement('div');x.textContent=v.r.flags.join(' · ');detail.append(x);}if(v.r?.evidence?.length){const x=document.createElement('div');x.textContent=v.r.evidence.map(e=>String(e.label)).join(' · ');detail.append(x);}}
+    panel.append(detail);
+   }
+  }
+  panel.hidden=!open;tile.title='Contrats de séance et difficulté estimée';tile.setAttribute('aria-expanded',String(open));tile.setAttribute('aria-label',gs.map(g=>g.side+' '+g.contract+' '+(g.note!==null?g.note+' sur 10':g.pending&&loadStatus!=='error'?'calcul en attente':'note indisponible')).join(', ')+'. Afficher les détails');tile.onclick=()=>{panel.hidden=!panel.hidden;tile.setAttribute('aria-expanded',String(!panel.hidden));};
+ }
+ return {parts,sessionParts,candidates,groups,readSidecar,requestSidecar,mount};
 })();
 
 
@@ -4920,7 +5038,10 @@ async function openVisu(boardNum) {
   const fname = window._donnesFichier;
   const expectedPbnFname = fname ? fname.replace('.json', '.pbn') : '';
 
-  const parGeneration=++par63Generation;par63Cache=null;
+  stopDifficultyRefresh();
+  const parGeneration=++par63Generation,scope=difficultyScope();
+  par63Entry=difficultyStore.peek(expectedPbnFname,scope);par63Cache=par63Entry?.cache||null;
+  const difficultyRequest=expectedPbnFname?difficultyStore.read(expectedPbnFname,scope,120000):Promise.resolve(null);
   const visuToken=getToken();
   const isCurrent=()=>parGeneration===par63Generation && window._donnesFichier===fname && hasValidGhToken() && getToken()===visuToken && document.getElementById('s-visu').classList.contains('active');
   goTo('s-visu');
@@ -4948,17 +5069,16 @@ async function openVisu(boardNum) {
     // Find the board
     visuIdx = visuDeals.findIndex(d => parseInt(d.Board) === parseInt(boardNum));
     if(visuIdx < 0) visuIdx = 0;
+    // Le préchargement peut avoir fini pendant la lecture du PBN.
+    const warmed=difficultyStore.peek(expectedPbnFname,scope);if(warmed){par63Entry=warmed;par63Cache=warmed.cache;}
     visuRender(visuIdx);
-    // Optional sidecar: never await it before showing the deal.
     if(fname && hasValidGhToken()){
-      const token=getToken(), deals=visuDeals;
-      void MVTPar63.fetchSidecar(expectedPbnFname,token).then(cache=>{
-        if(parGeneration!==par63Generation||deals!==visuDeals||!hasValidGhToken()||getToken()!==token||window._donnesFichier!==fname)return;
-        par63Cache=cache;
-        if(cache&&document.getElementById('s-visu').classList.contains('active')){
-          try{MVTPar63.mount(document.getElementById('visu-content'),visuDeals[visuIdx],cache,visuSessionRow(visuDeals[visuIdx]));}catch(_){}
-        }
+      const deals=visuDeals;
+      void difficultyRequest.then(entry=>{
+        if(!isCurrent()||deals!==visuDeals||scope!==difficultyScope())return;
+        applyVisuDifficulty(entry);scheduleDifficultyRefresh();
       }).catch(()=>{});
+      scheduleDifficultyRefresh();
     }
   } catch(e) {
     if(!isCurrent())return;
@@ -5007,7 +5127,7 @@ function visuRender(i) {
     <div class="diag-card">${visuRenderDiag(hands, dealer, vul)}</div><div id="par63-details" hidden></div>`;
 
   document.getElementById('visu-content').innerHTML = html;
-  try{MVTPar63.mount(document.getElementById('visu-content'),d,par63Cache,visuSessionRow(d));}catch(_){}
+  try{MVTPar63.mount(document.getElementById('visu-content'),d,par63Cache,visuSessionRow(d),par63Entry?.status||'missing');}catch(_){}
 }
 
 function visuParsePBN(text) {
