@@ -143,6 +143,9 @@ console.log('MVT board editor: standard and extended row counts passed.');
  // Regression: mobile note rows must allow adding, editing and deleting notes without touching the PAR.
 assert.match(rows[1].innerHTML, /<details class="mobile-note-editor" ontoggle="syncMobileNoteOpen\(1,this\)">/);
 assert.match(rows[0].innerHTML, /class="mobile-note-add"[^>]*>\+<\/button>/);
+assert.match(rows[0].innerHTML, /class="mobile-note-num-wrap"><span class="mobile-note-num">1<\/span><button/);
+assert.ok(html.includes('grid-template-columns:minmax(0,1fr) 28px'),'Number and add button occupy distinct tracks');
+assert.ok(html.includes('.mobile-note-num-wrap{min-height:32px;}'),'Stable row when add button is hidden');
 assert.ok(!rows[1].innerHTML.includes("Ajouter une note"));
 assert.ok(!rows[1].className.includes("has-note"));
 assert.match(rows[1].innerHTML, /id="mobile-note-ns-1"/);
