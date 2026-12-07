@@ -158,7 +158,15 @@ const model={1:{ns:'3SA',eo:'',noteNs:'ancien',noteEo:''}};
 const preview={innerHTML:''};
 const rowClasses=new Set(['has-note']), mainClasses=new Set(['has-note']);
 const classes=set=>({toggle(key,on){if(on)set.add(key);else set.delete(key);}});
-const details={open:false}; let focused=false;
+const movingClasses=new Set();
+let motion=null;
+const panel={
+  classList:{add:k=>movingClasses.add(k),remove:k=>movingClasses.delete(k)},
+  getBoundingClientRect:()=>({height:180}),
+  contains:()=>false,
+  animate(keys,options){motion={keys,options,onfinish:null,cancel(){}};return motion;}
+};
+const details={open:false,isConnected:true,querySelector(selector){return selector==='.mobile-note-motion'?panel:null;}}; let focused=false;
 const nodes={
   'tr-1':{classList:classes(mainClasses)},
   'noterow-1':{classList:classes(rowClasses),querySelector(selector){return selector==='details'?details:preview;}},
@@ -167,7 +175,7 @@ const nodes={
   'mobile-note-ns-1':{id:'mobile-note-ns-1',value:'nouveau & <test>',focus(){focused=true;}},
   'mobile-note-eo-1':{id:'mobile-note-eo-1',value:'EO'}
 };
-const {edit,open, syncOpen}=new Function('donnes','document',html.slice(sessionStart,sessionEnd).replace('let donnes = {};','')+'\n'+html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn {edit:editBoardNote,open:openMobileNote,syncOpen:syncMobileNoteOpen};')(model,{getElementById:id=>nodes[id]});
+const {edit,open, syncOpen, validate}=new Function('donnes','document','window',html.slice(sessionStart,sessionEnd).replace('let donnes = {};','')+'\n'+html.slice(dataStart,dataEnd)+'\n'+html.slice(noteStart,noteEnd)+'\nreturn {edit:editBoardNote,open:openMobileNote,syncOpen:syncMobileNoteOpen,validate:validateMobileNote};')(model,{getElementById:id=>nodes[id]}, {matchMedia:()=>({matches:false})});
 edit(1,'noteNs',nodes['mobile-note-ns-1']);
 assert.equal(model[1].noteNs,'nouveau & <test>');
 assert.equal(nodes['note-ns-1'].value,model[1].noteNs);
@@ -182,8 +190,18 @@ for(const side of ['ns','eo']){
 assert.equal(preview.innerHTML,'Fermer');
 assert.ok(!rowClasses.has('has-note')&&!mainClasses.has('has-note'));
 let stopped=false;open(1,{stopPropagation(){stopped=true;}});
-assert.ok(stopped&&focused&&details.open&&rowClasses.has('note-open')&&mainClasses.has('note-open'));
-details.open=false;syncOpen(1,details);
+assert.ok(stopped&&!focused&&details.open&&rowClasses.has('note-open')&&mainClasses.has('note-open'));
+assert.equal(motion.options.duration,340);
+assert.equal(motion.keys[0].height,'0px');
+assert.equal(motion.keys[1].height,'180px');
+assert.ok(movingClasses.has('note-moving'));
+motion.onfinish();
+assert.ok(!movingClasses.has('note-moving'));
+validate(1);
+assert.ok(details.open,'Repli : la ligne reste affichée pendant la transition');
+assert.equal(motion.keys[1].height,'0px');
+motion.onfinish();
+assert.ok(!details.open);
 assert.ok(!rowClasses.has('note-open')&&!mainClasses.has('note-open'));
 assert.equal(model[1].ns,'3SA');
 nodes['note-ns-1'].value='PC';
