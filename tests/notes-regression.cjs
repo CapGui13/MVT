@@ -219,6 +219,32 @@ assert.equal(nodes['mobile-note-ns-1'].value,'PC');
 assert.equal(model[1].noteNs,'PC');
 console.log('MVT mobile note editor: add, edit, delete and desktop sync passed.');
 
+// Focus selects the entire note, with one correction for the initial native tap.
+{
+  const doc={activeElement:null};
+  const source=html.slice(html.indexOf('const mobileNoteFirstTouch='),html.indexOf('function openMobileNote('));
+  const api=new Function('document','cancelMobileNoteScroll',source+'\nreturn {down:onMobileNotePointerDown,focus:onMobileNoteFocus,click:onMobileNoteClick};')(doc,()=>{});
+  let range=[],calls=0;
+  const input={value:'ancienne note',select(){calls++;},setSelectionRange(a,b){range=[a,b];}};
+  api.down(input);
+  doc.activeElement=input;
+  api.focus(input);
+  assert.deepEqual(range,[0,input.value.length]);
+  range=[3,3];
+  api.click(input);
+  assert.deepEqual(range,[0,input.value.length],'Initial tap may override native focus selection');
+  api.down(input);
+  range=[4,4];
+  api.click(input);
+  assert.deepEqual(range,[4,4],'Second tap allows cursor placement');
+  assert.equal(calls,2);
+  const second={...input,value:'EO'};
+  doc.activeElement=second;
+  api.focus(second);
+  assert.deepEqual(range,[0,2],'Keyboard navigation also selects the next field');
+  console.log('MVT mobile notes: initial selection and subsequent cursor placement passed.');
+}
+
 // Shared press feedback: desktop and touch, nested controls, cancellation and keyboard.
 const pressStart=html.indexOf('function installMvtPressFeedback(');
 const pressEnd=html.indexOf('installMvtPressFeedback(document,window);',pressStart);
