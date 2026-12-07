@@ -1224,9 +1224,9 @@ function readSessionJson(fname){
   const token=getToken();
   if(!hasValidGhToken())return Promise.reject(new Error('Accès arbitre requis.'));
   const sha=currentSessionVersion(fname),cached=sessionJsonCache.get(fname);
-  if(sha&&cached?.sha===sha&&cached.token===token){
+  if(cached?.sha&&cached.token===token&&(sha===cached.sha||(!sha&&Date.now()-cached.at<=8000))){
     sessionJsonCache.delete(fname);sessionJsonCache.set(fname,cached);
-    return Promise.resolve({data:JSON.parse(cached.text),sha});
+    return Promise.resolve({data:JSON.parse(cached.text),sha:cached.sha});
   }
   const pending=sessionJsonPending.get(fname);
   if(pending&&pending.token===token&&pending.sha===sha)return pending.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
@@ -1234,8 +1234,8 @@ function readSessionJson(fname){
   let actualSha=null;
   entry.promise=ghReadJsonFile(fname,'main',v=>actualSha=v).then(data=>{
     if(!hasValidGhToken()||getToken()!==token||sessionJsonPending.get(fname)!==entry)throw new Error('Lecture remplacée.');
-    const result={token,sha:actualSha,text:JSON.stringify(data)};
-    if(actualSha&&currentSessionVersion(fname)===actualSha){
+    const result={token,sha:actualSha,at:Date.now(),text:JSON.stringify(data)};
+    if(actualSha&&(!currentSessionVersion(fname)||currentSessionVersion(fname)===actualSha)){
       sessionJsonCache.delete(fname);sessionJsonCache.set(fname,result);
       while(sessionJsonCache.size>12)sessionJsonCache.delete(sessionJsonCache.keys().next().value);
     }
@@ -1245,8 +1245,9 @@ function readSessionJson(fname){
   return entry.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
 }
 function warmSessionJson(fname){
-  if(!fname||!currentSessionVersion(fname))return;
-  if(sessionJsonPending.has(fname)||sessionJsonCache.get(fname)?.sha===currentSessionVersion(fname))return;
+  if(!fname||!hasValidGhToken())return;
+  const sha=currentSessionVersion(fname),cached=sessionJsonCache.get(fname);
+  if(sessionJsonPending.has(fname)||(cached?.sha&&cached.token===getToken()&&(cached.sha===sha||(!sha&&Date.now()-cached.at<=8000))))return;
   if(sessionJsonPending.size>=4)return;
   void readSessionJson(fname).catch(()=>{});
 }
@@ -3905,19 +3906,25 @@ async function publish(){
     const pbnFname = jsonFname.replace(/\.json$/i,'.pbn');
     const jsonStr = JSON.stringify(sorted,null,2);
     const hasLocalPbn = !!(pbnFile && pbnBytes && pbnBytes.length);
+    const expectedJsonSha=sessionExpectedSha(jsonFname);
 
     toast('⏳ Publication en cours…');
 
     // Quand un PBN est disponible, l'envoyer AVANT le JSON. Ainsi une panne sur
     // l'upload PBN ne peut plus laisser derrière elle un nouveau JSON orphelin.
     if(hasLocalPbn){
+      if(expectedJsonSha){
+        let currentSha=null;
+        await ghReadFileBytes(jsonFname,'main',sha=>currentSha=sha);
+        if(currentSha!==expectedJsonSha){toast('✕ Séance modifiée depuis son ouverture. Rouvre-la avant de publier.','error');return;}
+      }
       if(publishButton)publishButton.textContent='Envoi du PBN…';
       const pbnResult = await ghUpload(pbnFname, pbnBytes, true);
       if(!pbnResult.ok){ toast(`✕ PBN : ${pbnResult.msg} — JSON non publié`); return; }
     }
 
     if(publishButton)publishButton.textContent='Envoi du JSON…';
-    const jsonResult = await ghUpload(jsonFname, jsonStr,false,sessionExpectedSha(jsonFname));
+    const jsonResult = await ghUpload(jsonFname, jsonStr,false,expectedJsonSha);
     if(!jsonResult.ok){
       toast(hasLocalPbn ? `✓ PBN publié, ✕ JSON : ${jsonResult.msg}` : `✕ JSON : ${jsonResult.msg}`);
       return;
