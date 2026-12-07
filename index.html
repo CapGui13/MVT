@@ -363,7 +363,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 /* Difficulté : deux groupes distincts, sans panneau interactif. */
 #s-visu .par63-north{position:relative;display:grid;grid-template-columns:minmax(0,1fr) calc((100% - 54px) / 2) minmax(0,1fr);column-gap:4px;align-items:center}
 #s-visu .par63-north>.hand-ns{grid-column:2;grid-row:1;width:100%;margin:0}
-#s-visu #par63-tile{grid-column:1;grid-row:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:16px;padding:2px 0;color:#f0ebe0;font-family:inherit;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
+#s-visu #par63-tile{grid-column:1;grid-row:1;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:16px;padding:2px 16px;color:#f0ebe0;font-family:inherit;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
 #s-visu #par63-tile[hidden]{display:none!important}
 #s-visu .par63-camp{display:flex;flex-direction:column;gap:3px;min-width:0}
 #s-visu .par63-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:5px;white-space:nowrap;font-size:clamp(9px,2.7vw,13px);letter-spacing:-.3px}
@@ -373,7 +373,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 #s-visu .par63-note[data-state=pending]{opacity:.85}
 #s-visu .par63-note[data-state=unavailable]{opacity:.7}
 @media (max-width:600px){
-  #s-visu #par63-tile{gap:20px}
+  #s-visu #par63-tile{gap:20px;padding-inline:3px}
   #s-visu .par63-camp{gap:4px}
   #s-visu .par63-line{font-size:clamp(12.5px,3.85vw,15px);gap:4px;letter-spacing:-.45px}
   #s-visu .par63-side{font-size:13px}
