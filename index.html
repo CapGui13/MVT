@@ -20,13 +20,11 @@
   .screen.active{display:block;animation:mvtScreenEnter 120ms ease-out;}
   @keyframes mvtScreenEnter{from{opacity:.76}to{opacity:1}}
   @media(prefers-reduced-motion:reduce){.screen.active{animation:none;}}
-  .session-loading-status{display:none;color:var(--text2);font-size:13px;text-align:center;padding:1.75rem .5rem;overflow-wrap:anywhere;}
-  .screen.session-loading > :not(.back-btn):not(.session-loading-status){display:none!important;}
-  .screen.session-loading > .session-loading-status{display:block;}
-  /* Garder la liste visible pendant les lectures rapides ; fondu discret dès le clic. */
-  .screen.session-opening{animation:mvtSessionOpening 180ms ease-out both;}
-  @keyframes mvtSessionOpening{from{opacity:1}to{opacity:.80}}
-  @media(prefers-reduced-motion:reduce){.screen.session-opening{animation:none;}}
+  /* La liste reste stable pendant la lecture. Seule la séance choisie indique une attente longue. */
+  .session-row-loading .option-main::after{content:" …";color:var(--text2);font-weight:400;}
+  html.mvt-session-crossfade .screen.active{animation:none;}
+  html.mvt-session-crossfade::view-transition-old(root),
+  html.mvt-session-crossfade::view-transition-new(root){animation-duration:180ms;animation-timing-function:ease-in-out;}
   #s-jeu{display:none;flex-direction:column}
   #s-jeu.active{display:flex;position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;bottom:0;padding:1.5rem 1rem;overflow:hidden;overscroll-behavior:none;background:var(--bg);}
   .header{display:flex;align-items:center;gap:12px;margin-bottom:1.5rem}
@@ -403,7 +401,6 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 
 <div class="screen" id="s-paires">
   <button class="back-btn" onclick="goBack()">← Retour</button>
-  <div class="session-loading-status" role="status" aria-live="polite"></div>
   <p class="section-title" style="margin-bottom:.3rem">Nombre de paires</p>
   <div class="field">
     <input type="number" id="f-paires" min="6" max="36" value="" step="1" inputmode="numeric" oninput="updateOptions()" onfocus="this.select()"/>
@@ -680,7 +677,6 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 <!-- ÉCRAN GEN2 : PAR DES DONNES -->
 <div class="screen" id="s-gen2">
   <button class="back-btn" onclick="goBack()">← Retour</button>
-  <div class="session-loading-status" role="status" aria-live="polite"></div>
 
   <div style="padding:.75rem 0 .5rem;display:flex;align-items:center;justify-content:space-between;">
     <div style="font-size:15px;font-weight:600;">PAR des donnes</div>
@@ -1434,53 +1430,64 @@ function showScreen(to, from){
 
 // Un chargement ne peut plus réinjecter ses données après Retour ou changement de séance.
 let pendingSessionOpen=null;
+let sessionCrossfade=null;
 const SESSION_LOADING_THRESHOLD=450;
 function cancelSessionOpen(){
   const request=pendingSessionOpen;
   if(!request)return;
   pendingSessionOpen=null;
   clearTimeout(request.timer);
-  document.getElementById(request.origin)?.classList.remove('session-opening');
-  const screen=document.getElementById(request.screen);
-  screen?.classList.remove('session-loading');
-  if(screen)screen.querySelector('.session-loading-status').textContent='';
+  request.trigger?.classList.remove('session-row-loading');
+  request.trigger?.removeAttribute('aria-busy');
 }
-function beginSessionOpen(screenId,filename){
+function stopSessionCrossfade(){
+  if(!sessionCrossfade)return;
+  const previous=sessionCrossfade;
+  sessionCrossfade=null;
+  previous.skipTransition();
+  document.documentElement.classList.remove('mvt-session-crossfade');
+}
+function beginSessionOpen(screenId,filename,trigger=null){
+  stopSessionCrossfade();
   cancelSessionOpen();
   const origin=appScreens.find(id=>document.getElementById(id)?.classList.contains('active'));
-  const request={origin,screen:screenId,token:(localStorage.getItem('gh_token')||'').trim(),shown:false,timer:null};
+  const request={origin,screen:screenId,token:(localStorage.getItem('gh_token')||'').trim(),trigger,timer:null};
   pendingSessionOpen=request;
-  document.getElementById(origin)?.classList.add('session-opening');
+  trigger?.setAttribute('aria-busy','true');
   request.timer=setTimeout(()=>{
-    if(!sessionOpenIsCurrent(request))return;
-    const screen=document.getElementById(screenId);
-    screen.querySelector('.session-loading-status').textContent='Chargement de '+storedSessionIdentity(filename).label+'…';
-    screen.classList.add('session-loading');
-    document.getElementById(origin)?.classList.remove('session-opening');
-    request.shown=true;
-    goTo(screenId);
+    if(sessionOpenIsCurrent(request))trigger?.classList.add('session-row-loading');
   },SESSION_LOADING_THRESHOLD);
   return request;
 }
 function sessionOpenIsCurrent(request){
-  const visible=request.shown?request.screen:request.origin;
   return pendingSessionOpen===request&&hasValidGhToken()&&
     request.token===(localStorage.getItem('gh_token')||'').trim()&&
-    !!document.getElementById(visible)?.classList.contains('active');
+    !!document.getElementById(request.origin)?.classList.contains('active');
 }
 function completeSessionOpen(request){
   if(!sessionOpenIsCurrent(request))return;
-  const {screen,shown}=request;
-  cancelSessionOpen();
-  if(!shown)goTo(screen);
-  else if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-    document.getElementById(screen).animate?.([{opacity:.76},{opacity:1}],{duration:120,easing:'ease-out'});
+  const navigate=()=>{
+    if(!sessionOpenIsCurrent(request))return;
+    cancelSessionOpen();
+    goTo(request.screen);
+  };
+  if(typeof document.startViewTransition!=='function'||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    navigate();return;
+  }
+  // Deux captures de vrais écrans : aucun fondu du contenu en cours de chargement.
+  const root=document.documentElement;
+  root.classList.add('mvt-session-crossfade');
+  try{
+    const transition=document.startViewTransition(navigate);
+    sessionCrossfade=transition;
+    transition.finished.catch(()=>{}).finally(()=>{
+      if(sessionCrossfade===transition){sessionCrossfade=null;root.classList.remove('mvt-session-crossfade');}
+    });
+  }catch(e){root.classList.remove('mvt-session-crossfade');navigate();}
 }
 function failSessionOpen(request){
   if(!sessionOpenIsCurrent(request))return false;
-  const shown=request.shown;
   cancelSessionOpen();
-  if(shown)goBack();
   return true;
 }
 const screenScrollPos={};
@@ -1510,7 +1517,7 @@ function syncHomeToAccess(){
 function goTo(to){
   // Sans token valide, l'utilisateur reste sur l'écran public d'information.
   if(refereeScreens.has(to) && !hasValidGhToken()){ syncHomeToAccess(); return; }
-  if(pendingSessionOpen&&(!pendingSessionOpen.shown||pendingSessionOpen.screen!==to))cancelSessionOpen();
+  if(pendingSessionOpen){cancelSessionOpen();stopSessionCrossfade();}
   const screens=appScreens;
   const current=screens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current){
@@ -1523,6 +1530,7 @@ function goTo(to){
 
 function goBack(){
   cancelSessionOpen();
+  stopSessionCrossfade();
   if(!navHistory.length) return;
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
@@ -2151,7 +2159,7 @@ function renderTournoiList(list,sub,tous,counts,animate=false){
     if(!btn){
       btn=document.createElement('button');btn.className='option-btn';btn.dataset.fname=fname;
       btn.innerHTML='<div style="flex:1;display:flex;align-items:center"><div class="option-main"></div><span class="tournoi-count" style="font-style:italic;font-size:12px;color:var(--text2);margin-left:8px"></span></div><span style="font-size:18px">→</span>';
-      btn.onclick=()=>chargerTournoi(fname,fname);
+      btn.onclick=()=>chargerTournoi(fname,fname,false,btn);
     }
     btn.querySelector('.option-main').textContent=storedSessionIdentity(fname).label;
     btn.querySelector('.tournoi-count').textContent=counts[fname]!=null?counts[fname]+' donnes':'…';
@@ -2175,9 +2183,9 @@ function renderTournoiList(list,sub,tous,counts,animate=false){
 setInterval(()=>{if(tournoiActive())void initTournoi();},30000);
 document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTournoi();});
 
-async function chargerTournoi(source, fichier, silencieux=false){
+async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
   if(!hasValidGhToken()){if(!silencieux)syncHomeToAccess();return;}
-  const request=silencieux?null:beginSessionOpen('s-paires',fichier);
+  const request=silencieux?null:beginSessionOpen('s-paires',fichier,trigger);
   try{
     const data=await ghReadJsonFile(fichier);
     if(request&&!sessionOpenIsCurrent(request))return;
@@ -4115,7 +4123,7 @@ async function loadDeleteList(){
       const downloadBtn = pbnFile
         ? `<button onclick="event.stopPropagation();downloadPbn('g${i}')" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
-      html+=`<div id="dg${i}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}')">
+      html+=`<div id="dg${i}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)">
         <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
           <div class="option-main">${escapeHtml(label)}</div>
           <div class="option-detail">${[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')}</div>
@@ -4312,11 +4320,11 @@ function openGen2Fresh(){
   goTo('s-gen2');
 }
 
-async function openGen2FromFile(id){
+async function openGen2FromFile(id,trigger=null){
   const g=window._delMap&&window._delMap[id];
   if(!g||!g.fname)return;
   if(!hasValidGhToken()){syncHomeToAccess();return;}
-  const request=beginSessionOpen('s-gen2',g.fname);
+  const request=beginSessionOpen('s-gen2',g.fname,trigger);
   try{
     const data=await ghReadJsonFile(g.fname);
     if(!sessionOpenIsCurrent(request))return;
@@ -4401,7 +4409,7 @@ async function saveModalToken(){
   closeTokenModal();
 }
 function clearPrivateSessionData(){
-  try{cancelSessionOpen();}catch(e){}
+  try{cancelSessionOpen();stopSessionCrossfade();}catch(e){}
   try{cancelTournoiRefresh();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
   try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
