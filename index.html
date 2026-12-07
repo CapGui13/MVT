@@ -1539,6 +1539,8 @@ function showScreen(to, from){
 // Un chargement ne peut plus réinjecter ses données après Retour ou changement de séance.
 let pendingSessionOpen=null;
 const SESSION_LOADING_THRESHOLD=450;
+// 120 ms de retour d’appui, puis un court raccord avec le fondu.
+const SESSION_PRESS_HANDOFF=150;
 function cancelSessionOpen(){
   const request=pendingSessionOpen;
   if(!request)return;
@@ -1550,7 +1552,8 @@ function cancelSessionOpen(){
 function beginSessionOpen(screenId,filename,trigger=null){
   cancelSessionOpen();
   const origin=appScreens.find(id=>document.getElementById(id)?.classList.contains('active'));
-  const request={origin,screen:screenId,token:(localStorage.getItem('gh_token')||'').trim(),trigger,timer:null};
+  const pressUntil=trigger?.classList.contains('mvt-pressed')&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches?performance.now()+SESSION_PRESS_HANDOFF:0;
+  const request={origin,screen:screenId,token:(localStorage.getItem('gh_token')||'').trim(),trigger,timer:null,pressUntil};
   pendingSessionOpen=request;
   trigger?.setAttribute('aria-busy','true');
   request.timer=setTimeout(()=>{
@@ -1562,6 +1565,11 @@ function sessionOpenIsCurrent(request){
   return pendingSessionOpen===request&&hasValidGhToken()&&
     request.token===(localStorage.getItem('gh_token')||'').trim()&&
     !!document.getElementById(request.origin)?.classList.contains('active');
+}
+async function waitSessionPress(request){
+  if(!request||!sessionOpenIsCurrent(request))return;
+  const remaining=request.pressUntil-performance.now();
+  if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
 }
 function completeSessionOpen(request){
   if(!sessionOpenIsCurrent(request))return;
@@ -2289,6 +2297,7 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
   const request=silencieux?null:beginSessionOpen('s-paires',fichier,trigger);
   try{
     const {data,sha}=await readSessionJson(fichier);
+    if(request)await waitSessionPress(request);
     if(request&&!sessionOpenIsCurrent(request))return;
     if(!hasValidGhToken())return;
     donnesData=data;
@@ -4537,6 +4546,7 @@ async function openGen2FromFile(id,trigger=null){
   const request=beginSessionOpen('s-gen2',g.fname,trigger);
   try{
     const {data,sha}=await readSessionJson(g.fname);
+    await waitSessionPress(request);
     if(!sessionOpenIsCurrent(request))return;
     // Réinitialiser les donnes
     donnes={};
