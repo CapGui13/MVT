@@ -222,8 +222,14 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
 /* Affichage du commentaire en ligne dédiée sur mobile */
 /* Affichage du commentaire en ligne dédiée sur mobile (uniquement écran "Gérer les fichiers") */
 #s-gen2 tr.note-display-row{display:none;}
+#s-gen2 .mobile-note-add{display:none;}
 @media (max-width:600px){
-  #s-gen2.compact-notes tr.note-display-row{display:table-row;}
+  #s-gen2.compact-notes tr.note-display-row.has-note,
+  #s-gen2.compact-notes tr.note-display-row.note-open{display:table-row;}
+  #s-gen2.compact-notes tbody td.num-cell{position:relative;padding-right:30px;min-width:60px;}
+  #s-gen2.compact-notes .mobile-note-add{display:inline-flex;position:absolute;right:2px;top:50%;transform:translateY(-50%);align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
+  #s-gen2.compact-notes tr.has-note .mobile-note-add{display:none;}
+  #s-gen2.compact-notes tr.note-open .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-display-row td{padding:0 10px 6px;font-style:normal;}
   #s-gen2 .mobile-note-editor summary{cursor:pointer;min-height:32px;padding:7px 0;line-height:1.4;overflow-wrap:anywhere;}
   #s-gen2 .mobile-note-editor summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
@@ -2612,7 +2618,24 @@ function syncNoteRow(n){
   if(mainRow) mainRow.classList.toggle('has-note', has);
   if(!row) return;
   row.classList.toggle('has-note', has);
-  row.querySelector('.mobile-note-preview').innerHTML = renderNoteCombined(d.noteNs, d.noteEo) || 'Ajouter une note';
+  row.querySelector('.mobile-note-preview').innerHTML = renderNoteCombined(d.noteNs, d.noteEo) || 'Fermer';
+}
+
+function syncMobileNoteOpen(n, details){
+  const row = document.getElementById('noterow-'+n);
+  const mainRow = document.getElementById('tr-'+n);
+  if(row) row.classList.toggle('note-open', details.open);
+  if(mainRow) mainRow.classList.toggle('note-open', details.open);
+}
+function openMobileNote(n, event){
+  event.stopPropagation();
+  const row = document.getElementById('noterow-'+n);
+  if(!row) return;
+  const details = row.querySelector('details');
+  if(!details) return;
+  details.open = true;
+  syncMobileNoteOpen(n, details);
+  document.getElementById('mobile-note-ns-'+n)?.focus();
 }
 
 // Les champs desktop et mobile éditent le même objet, sans reconstruire la ligne pendant la saisie.
@@ -2640,7 +2663,7 @@ function buildTable() {
     const eoHtml = d.eo ? renderContract(d.eo, 'eo') : '';
 
     tr.innerHTML = `
-      <td class="num-cell" style="cursor:pointer;" onclick="openVisu(${i})">${i}</td>
+      <td class="num-cell" style="cursor:pointer;" onclick="openVisu(${i})">${i}<button type="button" class="mobile-note-add" aria-label="Ajouter une note à la donne ${i}" onclick="openMobileNote(${i},event)">+</button></td>
       <td><div class="ce col-ns" contenteditable="true" spellcheck="false"
         data-n="${i}" data-field="ns" data-col="ns"
         >${nsHtml}</div></td>
@@ -2661,8 +2684,8 @@ function buildTable() {
     const noteTr = document.createElement('tr');
     noteTr.className = 'note-display-row' + ((d.noteNs || d.noteEo) ? ' has-note' : '');
     noteTr.id = 'noterow-' + i;
-    noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor">
-      <summary><span class="mobile-note-preview">${renderNoteCombined(d.noteNs, d.noteEo) || 'Ajouter une note'}</span></summary>
+    noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor" ontoggle="syncMobileNoteOpen(${i},this)">
+      <summary><span class="mobile-note-preview">${renderNoteCombined(d.noteNs, d.noteEo) || 'Fermer'}</span></summary>
       <div class="mobile-note-fields">
         <label><span class="note-tag note-tag-ns">Note NS</span><textarea rows="2" class="col-ns" id="mobile-note-ns-${i}" oninput="editBoardNote(${i},'noteNs',this)">${escapeHtml(d.noteNs)}</textarea></label>
         <label><span class="note-tag note-tag-eo">Note EO</span><textarea rows="2" class="col-eo" id="mobile-note-eo-${i}" oninput="editBoardNote(${i},'noteEo',this)">${escapeHtml(d.noteEo)}</textarea></label>
