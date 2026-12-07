@@ -266,7 +266,7 @@ const chipStart=html.indexOf('async function saveListeDonneChip(');
 const chipEnd=html.indexOf('function showScreen(',chipStart);
 let chipToken='t',chipValid=true,uploadResolve,renderCount=0,notices=[];
 const chipWindow={_donnesFichier:'a.json'};
-const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
+const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return null;}function recordSessionRevision(){}'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
 function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textContent:'nouveau',style:{},setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),attrs};}
 (async()=>{
   let el=chipEl(),p=chipApi.save(1,'noteNs','nouveau',el);
@@ -279,4 +279,24 @@ function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textCont
   p=chipApi.save(1,'noteNs','stale',chipEl());chipWindow._donnesFichier='b.json';chipApi.setData({1:{ns:'3SA'}});
   uploadResolve({ok:true});await p;assert.equal(chipApi.data()[1].ns,'3SA');assert.equal(chipApi.data()[1].noteNs,undefined);assert.equal(renderCount,1);
   console.log('MVT inline save: pending state, duplicate prevention, rollback and stale response passed.');
+})().catch(err=>{console.error(err);process.exitCode=1;});
+
+// Versioned JSON prefetch: one read per concurrent open, independent mutable copies,
+// refresh on changed SHA, immediate cached open and cancellation on access removal.
+const jsonStart=html.indexOf('const sessionJsonCache='),jsonEnd=html.indexOf('// Token GitHub :',jsonStart);
+let jsonToken='token',jsonAccess=true,jsonReads=0,jsonResolve,jsonSha='a',clock=100000;
+const jsonApi=new Function('getToken','hasValidGhToken','ghReadJsonFile','isSessionFile','Date',html.slice(jsonStart,jsonEnd)+'\nreturn {read:readSessionJson,warm:warmSessionJson,remember:rememberSessionDirectory,forget:forgetSessionJson,clear:clearSessionJsonCache,record:recordSessionRevision,expected:sessionExpectedSha};')(()=>jsonToken,()=>jsonAccess,(fname,ref,onVersion)=>{jsonReads++;return new Promise(resolve=>{jsonResolve=()=>{onVersion(jsonSha);resolve({1:{noteNs:jsonSha}});};});},()=>true,{now:()=>clock});
+(async()=>{
+ const file=(sha)=>[{type:'file',name:'session.json',sha}];
+ jsonApi.remember(file('a'));jsonApi.warm('session.json');
+ const p=jsonApi.read('session.json');assert.equal(jsonReads,1);
+ jsonResolve();const first=await p;assert.equal(first.sha,'a');
+ first.data[1].noteNs='local edit';assert.equal((await jsonApi.read('session.json')).data[1].noteNs,'a');assert.equal(jsonReads,1);
+ jsonApi.record('session.json','a');assert.equal(jsonApi.expected('session.json'),'a');assert.equal(jsonApi.expected('other.json'),null);
+ jsonApi.remember(file('b'));jsonSha='b';const changed=jsonApi.read('session.json');assert.equal(jsonReads,2);jsonResolve();assert.equal((await changed).sha,'b');
+ jsonApi.forget('session.json');const stale=jsonApi.read('session.json').then(()=>false,()=>true);assert.equal(jsonReads,3);
+ jsonAccess=false;jsonApi.clear();jsonResolve();assert.ok(await stale);
+ jsonAccess=true;jsonToken='new';jsonApi.remember(file('c'));jsonSha='c';const fresh=jsonApi.read('session.json');jsonResolve();assert.equal((await fresh).sha,'c');assert.equal(jsonReads,4);
+ clock+=31000;const expired=jsonApi.read('session.json');assert.equal(jsonReads,5);jsonResolve();await expired;
+ console.log('MVT session JSON: prefetch, version invalidation, isolated copies, expiry and access revocation passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
