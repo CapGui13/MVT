@@ -325,6 +325,16 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 #s-visu .cpt-o{left:3px;top:50%;transform:translateY(-50%);}
 #s-visu .cpt-e{right:3px;top:50%;transform:translateY(-50%);}
 #s-visu .vcs{color:#6b9fd4;}#s-visu .vch{color:#d4706a;}#s-visu .vcd{color:#c8924a;}#s-visu .vcc{color:#6aaa78;}
+
+/* V63 — bloc compact, aucun score ni libellé. */
+#s-visu .par63-north{position:relative}
+#s-visu #par63-tile{position:absolute;inset:0 auto 0 0;width:calc(25% + 5px);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;padding:3px 1px;border:0;border-radius:8px;background:transparent;color:#f0ebe0;cursor:pointer;font-variant-numeric:tabular-nums;line-height:1.15}
+#s-visu #par63-tile[hidden],#s-visu #par63-details[hidden]{display:none!important}
+#s-visu .par63-contract{font-size:clamp(13px,4.2vw,21px);font-weight:750;white-space:nowrap;letter-spacing:-.4px}
+#s-visu .par63-note{font-size:clamp(13px,3.8vw,19px);font-weight:650;white-space:nowrap}
+#s-visu .par63-note[data-band=easy]{color:#b3edbd}#s-visu .par63-note[data-band=medium]{color:#f7d88d}#s-visu .par63-note[data-band=hard]{color:#ffb0a1}#s-visu .par63-note[data-band=unknown]{color:#abc0ae}
+#s-visu #par63-details{margin-top:8px;border:1px solid var(--border);background:var(--bg2);border-radius:8px;padding:10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:5px}
+#s-visu #par63-details select{max-width:100%;font-size:14px;background:var(--bg2);color:var(--text);border:1px solid var(--border);padding:4px}
 </style>
 </head>
 <body>
@@ -4374,7 +4384,7 @@ function clearPrivateSessionData(){
   window._delMap={};
   try{ _visuCache={}; }catch(e){}
   try{ donnes={}; resetLocalPbn(); }catch(e){}
-  try{ visuDeals=[]; visuIdx=0; }catch(e){}
+  try{ visuDeals=[]; visuIdx=0; par63Cache=null; par63Generation++; }catch(e){}
 
   // Effacer aussi tout contenu privé déjà rendu dans le DOM. Ainsi, après retrait
   // ou invalidation du token, rien de précédemment affiché ne reste récupérable
@@ -4482,12 +4492,46 @@ const vEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/
 let visuDeals = [], visuIdx = 0;
 
 let _visuCache = {};
+let par63Cache=null, par63Generation=0;
+/* V56 — read-only, exact target cache. No DDS/browser network. */
+(function(root){'use strict';
+const P='NESW',S='SHDC',R='23456789TJQKA';
+const pop=m=>{let n=0;while(m){m&=m-1;n++;}return n;};
+function masks(deal){const a=/^([NESW]):\s*(.+)$/i.exec(String(deal).trim());if(!a)throw Error('Donne PBN invalide');const hs=a[2].trim().toUpperCase().split(/\s+/);if(hs.length!==4)throw Error('Quatre mains requises');const h=[];for(let i=0;i<4;i++){const ss=hs[i].split('.');if(ss.length!==4)throw Error('Quatre couleurs requises');h[(P.indexOf(a[1].toUpperCase())+i)%4]=ss.map(x=>{let m=0;for(const c of x.replace(/-/g,'')){let r=R.indexOf(c);if(r<0||(m&(1<<r)))throw Error('Carte invalide ou dupliquée');m|=1<<r;}return m;});}for(let p=0;p<4;p++)if(h[p].reduce((n,m)=>n+pop(m),0)!==13)throw Error('13 cartes par main requises');for(let s=0;s<4;s++){let seen=0;for(const a of h){if(seen&a[s])throw Error('Carte dupliquée');seen|=a[s];}if(seen!==8191)throw Error('Couleur incomplète');}return h;}
+function key(deal,decl,trump,target,lead=null){const h=masks(deal);if(!Number.isInteger(decl)||decl<0||decl>3||!Number.isInteger(trump)||trump<-1||trump>3||!Number.isInteger(target)||target<1||target>13||lead!==null&&(!/^[SHDC][2-9TJQKA]$/.test(lead)||!(h[(decl+1)%4][S.indexOf(lead[0])]&(1<<R.indexOf(lead[1])))))throw Error('Cible ou entame invalide');return [h.flat().join(','),decl,trump,target,lead||'-'].join('|');}
+function create(entries){const m=new Map();for(const e of entries){if(e.version!==55)throw Error('Version de barème non reconnue');const k=key(e.deal,e.declarer,e.trump,e.target,e.lead);if(k!==e.key||m.has(k))throw Error('Cache invalide ou doublon');if(e.note!==null&&(!Number.isInteger(e.note)||e.note<1||e.note>10))throw Error('Note invalide');if(!['convergente','fragile','partielle','indeterminee'].includes(e.status)||(e.note===null)!==(e.status==='indeterminee'))throw Error('Statut invalide');m.set(k,e);}return Object.freeze({size:m.size,lookup(deal,decl,trump,target,lead=null){return m.get(key(deal,decl,trump,target,lead))||null;}});}
+const api={key,masks,create};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MVTDifficultyCache56=api;
+})(typeof globalThis!=='undefined'?globalThis:this);
+
+/* V63: read-only bridge between authenticated PBN and V55 cache. */
+const MVTPar63 = (()=>{
+ const seats='NESW', suits='SHDC', labels={N:'Nord',E:'Est',S:'Sud',W:'Ouest'}, symbols={N:'SA',NT:'SA',S:'♠',H:'♥',D:'♦',C:'♣'};
+ function parts(raw){raw=String(raw||'').trim();if(/^(PASS(?:ED OUT)?|0)$/i.test(raw))return [{contract:'Passe',seats:'',target:null,trump:null}];if(!raw)return [];
+ const result=[];for(const p of raw.split(';')){const m=/^\s*(NS|EW|N|E|S|W)\s+([1-7])(NT|N|S|H|D|C)(XX|X)?(=|[+-]\d+)?\s*$/.exec(p);if(!m)return [];const [,s,l,t,d='',diff='=']=m,target=+l+6+(diff==='='?0:Number(diff));if(target<1||target>13)return [];result.push({contract:l+symbols[t]+d+(diff==='='?'':diff),seats:s,trump:t==='N'||t==='NT'?-1:suits.indexOf(t),target});}return result;}
+ function candidates(d,cache){const result=[];for(const p of parts(d.ParContract)){if(!p.seats){result.push({...p,seat:null,r:null});continue;}
+ const denom=p.trump===-1?'NT':suits[p.trump], table=d._difficultyDD||{};const complete=[...p.seats].every(s=>Number.isInteger(table[s+':'+denom]));const eligible=complete?[...p.seats].filter(s=>table[s+':'+denom]===p.target):[];
+ if(!eligible.length){result.push({...p,seat:null,r:null});continue;}
+ for(const seat of eligible){let r=null;try{r=cache?.lookup(d.Deal,seats.indexOf(seat),p.trump,p.target)||null;}catch(_){} result.push({...p,seat,r});}}
+ return result;}
+ function readSidecar(data){if(!data||data.version!==55||!Array.isArray(data.entries)||data.entries.length>2000)throw Error('Cache de difficulté invalide');return MVTDifficultyCache56.create(data.entries);}
+ async function fetchSidecar(path,token){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);try{const {owner,repo}=getGhContext();const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath('difficulty-v55/'+path+'.json')}?ref=main&t=${Date.now()}`;const r=await fetch(url,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'},signal:controller.signal});if(!r.ok)return null;const body=await r.json();if(typeof body.content!=='string'||body.content.length>2000000)return null;const bytes=Uint8Array.from(atob(body.content.replace(/\s/g,'')),c=>c.charCodeAt(0));return readSidecar(JSON.parse(new TextDecoder().decode(bytes)));}catch(_){return null;}finally{clearTimeout(timer);}}
+ function mount(root,d,cache){const tile=root.querySelector('#par63-tile');if(!tile)return;const cs=candidates(d,cache);if(!cs.length){tile.hidden=true;return;}tile.hidden=false;const selected=cs.findIndex(c=>c.r?.note!=null);let i=selected<0?0:selected;const panel=root.querySelector('#par63-details'),contract=tile.querySelector('.par63-contract'),note=tile.querySelector('.par63-note');
+ function paint(){const c=cs[i],n=c.r?.note??null;contract.textContent=c.contract;note.textContent=n===null?'—':n+'/10';note.dataset.band=n===null?'unknown':n<=3?'easy':n<=5?'medium':'hard';tile.title=c.seat?labels[c.seat]+' · '+(c.r?.status||'note indisponible'):'Note indisponible';tile.setAttribute('aria-label',c.contract+', '+tile.title+(n===null?'':', '+n+' sur 10')+'. Afficher les détails');panel.replaceChildren();if(cs.length>1){const select=document.createElement('select');select.setAttribute('aria-label','Contrat et déclarant');cs.forEach((v,j)=>{const o=document.createElement('option');o.value=j;o.textContent=v.contract+(v.seat?' · '+labels[v.seat]:' · déclarant non confirmé');select.append(o);});select.value=i;select.onchange=()=>{i=Number(select.value);paint();};panel.append(select);}
+ const line=document.createElement('div');line.textContent=(c.seat?labels[c.seat]+' · ':'')+(n===null?'Note indisponible':n+'/10 · estimation '+c.r.status);panel.append(line);if(c.r?.flags?.length){const line=document.createElement('div');line.textContent=c.r.flags.join(' · ');panel.append(line);}if(c.r?.evidence?.length){const line=document.createElement('div');line.textContent=c.r.evidence.map(x=>String(x.label)).join(' · ');panel.append(line);}}
+ panel.hidden=true;tile.setAttribute('aria-expanded','false');tile.onclick=()=>{panel.hidden=!panel.hidden;tile.setAttribute('aria-expanded',String(!panel.hidden));};paint();}
+ return {parts,candidates,readSidecar,fetchSidecar,mount};
+})();
+
 
 async function openVisu(boardNum) {
   const fname = window._donnesFichier;
   const expectedPbnFname = fname ? fname.replace('.json', '.pbn') : '';
 
+  const parGeneration=++par63Generation;par63Cache=null;
+  const visuToken=getToken();
+  const isCurrent=()=>parGeneration===par63Generation && window._donnesFichier===fname && hasValidGhToken() && getToken()===visuToken && document.getElementById('s-visu').classList.contains('active');
   goTo('s-visu');
+  if(!isCurrent())return;
 
   try {
     if(fname) {
@@ -4501,6 +4545,7 @@ async function openVisu(boardNum) {
         if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
         document.getElementById('visu-content').innerHTML = '<div style="color:var(--text2);text-align:center;padding:2rem;">Chargement…</div>';
         const text = await ghReadTextFile(pbnFname);
+        if(!isCurrent())return;
         visuDeals = visuParsePBN(text);
         _visuCache[cacheKey] = visuDeals;
       }
@@ -4516,7 +4561,19 @@ async function openVisu(boardNum) {
     visuIdx = visuDeals.findIndex(d => parseInt(d.Board) === parseInt(boardNum));
     if(visuIdx < 0) visuIdx = 0;
     visuRender(visuIdx);
+    // Optional sidecar: never await it before showing the deal.
+    if(fname && hasValidGhToken()){
+      const token=getToken(), deals=visuDeals;
+      void MVTPar63.fetchSidecar(expectedPbnFname,token).then(cache=>{
+        if(parGeneration!==par63Generation||deals!==visuDeals||!hasValidGhToken()||getToken()!==token||window._donnesFichier!==fname)return;
+        par63Cache=cache;
+        if(cache&&document.getElementById('s-visu').classList.contains('active')){
+          try{MVTPar63.mount(document.getElementById('visu-content'),visuDeals[visuIdx],cache);}catch(_){}
+        }
+      }).catch(()=>{});
+    }
   } catch(e) {
+    if(!isCurrent())return;
     const missingPbn = expectedPbnFname && /GitHub\s*:\s*erreur\s*404/i.test(String(e.message||''));
     const msg = missingPbn
       ? `PBN correspondant absent sur GitHub (${expectedPbnFname}).`
@@ -4555,9 +4612,10 @@ function visuRender(i) {
         <span class="vbadge ${vulCls}">${vEsc(vulLabel)}</span>
       </div>
     </div>
-    <div class="diag-card">${visuRenderDiag(hands, dealer, vul)}</div>`;
+    <div class="diag-card">${visuRenderDiag(hands, dealer, vul)}</div><div id="par63-details" hidden></div>`;
 
   document.getElementById('visu-content').innerHTML = html;
+  try{MVTPar63.mount(document.getElementById('visu-content'),d,par63Cache);}catch(_){}
 }
 
 function visuParsePBN(text) {
@@ -4571,6 +4629,11 @@ function visuParsePBN(text) {
     if(tm){
       if(!cur) cur = {};
       cur[tm[1]] = tm[2];
+      cur._difficultyTableActive=tm[1]==='OptimumResultTable';
+    }else if(cur && cur._difficultyTableActive){
+      const row=/^([NESW])\s+(NT|N|S|H|D|C)\s+(\d{1,2})$/i.exec(line);
+      if(row&&Number(row[3])<=13){const k=row[1].toUpperCase()+':'+(row[2].toUpperCase()==='N'?'NT':row[2].toUpperCase());const table=cur._difficultyDD||(cur._difficultyDD=Object.create(null));const n=Number(row[3]);table[k]=Object.hasOwn(table,k)&&table[k]!==n?null:n;}
+      else cur._difficultyTableActive=false;
     }
   }
   if(cur && cur.Deal) out.push({...cur});
@@ -4648,7 +4711,7 @@ function visuRenderDiag(hands, dealer, vul) {
   };
 
   return `<div class="diag-grid">
-    <div class="diag-row diag-row-ns">${handBox('N', true)}</div>
+    <div class="diag-row diag-row-ns par63-north"><button type="button" id="par63-tile" hidden aria-controls="par63-details" aria-expanded="false"><span class="par63-contract"></span><span class="par63-note"></span></button>${handBox('N', true)}</div>
     <div class="diag-row">
       <div class="diag-col">${handBox('W', false)}</div>
       <div class="compass-cell"><div class="compass">
