@@ -17,8 +17,9 @@ const document={hidden:false,getElementById:id=>id==='s-tournoi'?home:id==='tour
 const context=vm.createContext({document,window:{matchMedia:()=>({matches:reduced})},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
  hasValidGhToken:()=>authorized,applyTournoiTokenUI(){},getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
  loadState:()=>null,checkForUpdate(){},markGhTokenBad(){authorized=false;storage.delete('bridge_tournoi_list');list.children.length=0;},
- fetch:async()=>deferred?await deferred:{ok:true,json:async()=>files},ghReadJsonFile:async fname=>{reads.push(fname);return {'1':{},'2':{},date:'x'};},setInterval(){},chargerTournoi(){}});
+ fetch:async()=>deferred?await deferred:{ok:true,json:async()=>files},ghReadJsonFile:async (fname,ref,onVersion)=>{reads.push(fname);onVersion?.(files.find(f=>f.name===fname)?.sha||null);return {'1':{},'2':{},date:'x'};},getToken:()=>storage.get('gh_token')||'',setInterval(){},chargerTournoi(){}});
 vm.runInContext(html.slice(html.indexOf('function validSessionDate('),html.indexOf('function publicationBase(')),context);
+vm.runInContext(html.slice(html.indexOf('const sessionJsonCache='),html.indexOf('// Token GitHub :',html.indexOf('const sessionJsonCache='))),context);
 vm.runInContext(html.slice(html.indexOf('let _initRunning=false;'),html.indexOf('async function chargerTournoi(')),context);
 const file=(name,sha)=>({type:'file',name,sha});
 const a=file('donnes2027-01-01.json','a'),b=file('donnes2027-01-02.json','b'),c=file('donnes2027-01-03.json','c');
@@ -43,7 +44,7 @@ const a=file('donnes2027-01-01.json','a'),b=file('donnes2027-01-02.json','b'),c=
  reduced=true;files=[a,b,c];await context.initTournoi();assert.equal(list.children[2].animations.length,0);
  // A late response cannot restore data after access is removed.
  deferred=new Promise(r=>release=r);const old=context.initTournoi();
- authorized=false;storage.delete('gh_token');storage.delete('bridge_tournoi_list');list.children.length=0;context.cancelTournoiRefresh();
+ authorized=false;context.clearSessionJsonCache();storage.delete('gh_token');storage.delete('bridge_tournoi_list');list.children.length=0;context.cancelTournoiRefresh();
  release({ok:true,json:async()=>files});await old;
  assert.equal(list.children.length,0);assert.equal(storage.has('bridge_tournoi_list'),false);
  console.log('Tournament cache: cached first paint, keyed slide, changed blobs only, reduced motion and access cancellation passed.');
