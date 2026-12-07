@@ -2047,11 +2047,11 @@ function modeLabel(m){
 // SÉLECTION DU TOURNOI
 // ============================================================
 
+let _initRunning=false;
 function mvtSkeleton(list){
   if(list.children.length)return;
   list.innerHTML=Array.from({length:3},()=>'<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div>').join('');
 }
-let _initRunning=false;
 const TOURNOI_CACHE='bridge_tournoi_list';
 let tournoiRun=null;
 function tournoiActive(){
