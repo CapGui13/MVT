@@ -267,12 +267,16 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
      un conteneur de scroll horizontal lors du focus d'un textarea. */
   #s-gen2.compact-notes .table-wrap{overflow:hidden;overflow:clip;overflow-anchor:none;}
   #s-gen2.compact-notes table{table-layout:fixed;}
-  #s-gen2.compact-notes #board-table-head th:first-child{width:64px;box-sizing:border-box;}
-  #s-gen2.compact-notes tbody td.num-cell{position:relative;padding-right:30px;min-width:0;}
+  #s-gen2.compact-notes #board-table-head th:first-child{width:72px;box-sizing:border-box;}
+  #s-gen2.compact-notes tbody td.num-cell{padding:9px 4px;min-width:0;box-sizing:border-box;}
+  #s-gen2.compact-notes .mobile-note-num-wrap{display:grid;grid-template-columns:minmax(0,1fr) 28px;column-gap:4px;align-items:center;}
+  #s-gen2.compact-notes .mobile-note-num{grid-column:1;grid-row:1;text-align:center;min-width:0;white-space:nowrap;}
   #s-gen2.compact-notes .ce{min-width:0;box-sizing:border-box;}
   #s-gen2.compact-notes .mobile-note-fields label{min-width:0;}
   #s-gen2.compact-notes .mobile-note-fields textarea{font-size:16px;-webkit-user-select:text;user-select:text;}
-  #s-gen2.compact-notes .mobile-note-add{display:inline-flex;position:absolute;right:2px;top:50%;transform:translateY(-50%);align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
+  #s-gen2.compact-notes .mobile-note-add{display:inline-flex;grid-column:2;grid-row:1;align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
+  /* Garder le même emplacement et la même hauteur lorsque le + est masqué. */
+  #s-gen2.compact-notes .mobile-note-num-wrap{min-height:32px;}
   #s-gen2.compact-notes tr.has-note .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-open .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-display-row{border-top:0;}
@@ -3283,7 +3287,7 @@ function buildTable() {
     const eoHtml = d.eo ? renderContract(d.eo, 'eo') : '';
 
     tr.innerHTML = `
-      <td class="num-cell" style="cursor:pointer;" onclick="openVisu(${i})">${i}<button type="button" class="mobile-note-add" aria-label="Ajouter une note à la donne ${i}" onclick="openMobileNote(${i},event)">+</button></td>
+      <td class="num-cell" style="cursor:pointer;" onclick="openVisu(${i})"><span class="mobile-note-num-wrap"><span class="mobile-note-num">${i}</span><button type="button" class="mobile-note-add" aria-label="Ajouter une note à la donne ${i}" onclick="openMobileNote(${i},event)">+</button></span></td>
       <td><div class="ce col-ns" contenteditable="true" spellcheck="false"
         data-n="${i}" data-field="ns" data-col="ns"
         >${nsHtml}</div></td>
