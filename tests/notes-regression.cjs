@@ -191,3 +191,23 @@ edit(1,'noteNs',nodes['note-ns-1']);
 assert.equal(nodes['mobile-note-ns-1'].value,'PC');
 assert.equal(model[1].noteNs,'PC');
 console.log('MVT mobile note editor: add, edit, delete and desktop sync passed.');
+
+// Shared press feedback: desktop and touch, nested controls, cancellation and keyboard.
+const pressStart=html.indexOf('function installMvtPressFeedback(');
+const pressEnd=html.indexOf('installMvtPressFeedback(document,window);',pressStart);
+assert.ok(pressStart>=0&&pressEnd>pressStart);
+const handlers={},winHandlers={};let scheduled=null;
+const createControl=()=>{const set=new Set();return {set,classList:{add:k=>set.add(k),remove:k=>set.delete(k)},matches:()=>false};};
+const parent=createControl(),child=createControl(),root=createControl();
+const doc={documentElement:root,addEventListener:(name,fn)=>handlers[name]=fn};
+const win={PointerEvent:function(){},addEventListener:(name,fn)=>winHandlers[name]=fn,setTimeout:fn=>{scheduled=fn;return 1;},clearTimeout:()=>{scheduled=null;}};
+new Function(html.slice(pressStart,pressEnd)+'\nreturn installMvtPressFeedback;')()(doc,win);
+const event=(el,extra={})=>({target:{closest:sel=>sel.startsWith('input,')?null:el},pointerId:1,isPrimary:true,button:0,clientX:0,clientY:0,...extra});
+handlers.pointerdown(event(parent));assert.ok(parent.set.has('mvt-pressed'));
+handlers.pointerup(event(parent));assert.ok(parent.set.has('mvt-pressed'));scheduled();assert.ok(!parent.set.has('mvt-pressed'));
+handlers.pointerdown(event(child,{pointerType:'touch'}));assert.ok(child.set.has('mvt-pressed')&&!parent.set.has('mvt-pressed'));
+handlers.pointermove(event(child,{clientY:20}));assert.ok(!child.set.has('mvt-pressed'));
+handlers.pointerdown(event(child));handlers.pointercancel(event(child));assert.ok(!child.set.has('mvt-pressed'));
+handlers.pointerdown(event(parent));handlers.scroll();assert.ok(!parent.set.has('mvt-pressed'));
+handlers.click(event(child,{detail:0,isTrusted:true}));assert.ok(child.set.has('mvt-pressed'));winHandlers.blur();assert.ok(!child.set.has('mvt-pressed'));
+console.log('MVT press feedback: pointer, touch, scroll, cancellation and keyboard passed.');
