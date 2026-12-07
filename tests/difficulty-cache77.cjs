@@ -26,7 +26,7 @@ const store=create(async(name,s,old,signal)=>{calls++;if(deferred)return deferre
  const row={ns:'6T ; 4SA',eo:'6Px-3'};
  const c1={lookup:(deal,p,t,target)=>t===3?null:{note:2,status:'partielle'}};
  const c2={lookup:(deal,p,t,target)=>({note:t===3?10:2,status:'partielle'})};
- api.mount(root,d,c1,row,'ok');assert.equal(tile.children.length,3);assert.equal(tile.children[0].children[2].textContent,'—');
+ api.mount(root,d,c1,row,'ok');assert.equal(tile.children.length,3);assert.deepEqual(tile.children.map(x=>x.dataset.side),['NS','NS','EO']);assert.equal(tile.children[0].children[2].textContent,'—');
  tile.onclick();assert.equal(panel.hidden,false);const nodes=[...tile.children],note=nodes[0].children[2];
  api.mount(root,d,c2,row,'ok');assert.equal(tile.children[0],nodes[0]);assert.equal(tile.children[0].children[2],note);assert.equal(note.textContent,'10/10');assert.equal(panel.hidden,false);
  api.mount(root,d,c2,row,'ok');assert.equal(tile.children[1],nodes[1]);
