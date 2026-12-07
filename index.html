@@ -365,6 +365,13 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 #s-visu #par63-tile{position:absolute;inset:0 auto 0 0;width:calc(25% + 5px);display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:3px;padding:2px 1px;border:0;border-radius:8px;background:transparent;color:#f0ebe0;cursor:pointer;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
 #s-visu #par63-tile[hidden],#s-visu #par63-details[hidden]{display:none!important}
 #s-visu .par63-line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:2px;white-space:nowrap;font-size:clamp(9px,2.7vw,13px);letter-spacing:-.3px}#s-visu .par63-side{font-weight:550;opacity:.85}#s-visu .par63-contract{font-weight:750;white-space:nowrap;letter-spacing:-.3px}
+/* Séparer les camps sans modifier la taille desktop. */
+#s-visu .par63-line[data-side="NS"]+.par63-line[data-side="EO"]{margin-top:11px}
+@media (max-width:600px){
+  #s-visu #par63-tile{width:calc(25% + 10px)}
+  #s-visu .par63-line{font-size:clamp(10.5px,3.2vw,13px)}
+  #s-visu .par63-contract{min-width:0;white-space:normal;overflow-wrap:anywhere}
+}
 #s-visu .par63-note{font-size:inherit;font-weight:650;white-space:nowrap;text-align:right;min-width:3.5ch}#s-visu .par63-group+.par63-group{border-top:1px solid var(--border);padding-top:5px}
 #s-visu .par63-note[data-state=pending]{opacity:.85}#s-visu .par63-note[data-state=unavailable]{opacity:.7}
 #s-visu #par63-details{margin-top:8px;border:1px solid var(--border);background:var(--bg2);border-radius:8px;padding:10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:5px}
@@ -5032,7 +5039,7 @@ const MVTPar63 = (()=>{
   for(let i=0;i<gs.length;i++){
    const g=gs[i];let line=tile.children[i];
    if(!same){
-    line=document.createElement('span');line.className='par63-line';
+    line=document.createElement('span');line.className='par63-line';line.dataset.side=g.side;
     const side=document.createElement('span');side.className='par63-side';side.textContent=g.side;
     const c=document.createElement('span');c.className='par63-contract';c.textContent=g.contract;
     const n=document.createElement('span');n.className='par63-note';line.append(side,c,n);tile.append(line);
