@@ -4533,6 +4533,7 @@ async function saveModalToken(button=null){
   closeTokenModal();
 }
 function clearPrivateSessionData(){
+  visuSessionRows={};
   try{cancelSessionOpen();}catch(e){}
   try{deleteListGeneration++;}catch(e){}
   try{chipSaveBusy=null;}catch(e){}
@@ -4660,7 +4661,7 @@ const VISU_CW    = ['N','E','S','W'];
 const VISU_FR    = {N:'Nord',S:'Sud',E:'Est',W:'Ouest'};
 const vEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
-let visuDeals = [], visuIdx = 0;
+let visuDeals = [], visuIdx = 0, visuSessionRows = {};
 
 let _visuCache = {};
 const pendingPbnReads=new Map();
@@ -4758,6 +4759,7 @@ const MVTPar63 = (()=>{
 
 
 async function openVisu(boardNum) {
+  visuSessionRows=document.getElementById('s-gen2').classList.contains('active')?donnes:donnesData;
   const fname = window._donnesFichier;
   const expectedPbnFname = fname ? fname.replace('.json', '.pbn') : '';
 
@@ -4818,7 +4820,7 @@ function visuNav(dir) {
   if(n >= 0 && n < visuDeals.length){ visuIdx = n; visuRender(n); window.scrollTo(0,0); }
 }
 
-function visuSessionRow(d){return (window._donnesFichier?donnesData:donnes)?.[Number(d.Board)]||{};}
+function visuSessionRow(d){return visuSessionRows?.[Number(d.Board)]||{};}
 
 function visuRender(i) {
   const d = visuDeals[i];
