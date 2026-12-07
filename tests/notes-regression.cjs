@@ -266,7 +266,7 @@ const chipStart=html.indexOf('async function saveListeDonneChip(');
 const chipEnd=html.indexOf('function showScreen(',chipStart);
 let chipToken='t',chipValid=true,uploadResolve,renderCount=0,notices=[];
 const chipWindow={_donnesFichier:'a.json'};
-const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return null;}function recordSessionRevision(){}'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
+const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return null;}function recordSessionRevision(){}'+html.slice(sessionStart,sessionEnd)+'\n'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
 function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textContent:'nouveau',style:{},setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),attrs};}
 (async()=>{
   let el=chipEl(),p=chipApi.save(1,'noteNs','nouveau',el);
@@ -311,3 +311,17 @@ assert.equal(compHelpers.boardNoteValue(compRow,'noteN'),'NS initial');
 vm.runInContext('editorCompetition=true;donnes={};sessionBoardCount=36;buildTable()',context);
 for(const seat of ['n','s','e','o']){assert.ok(rows[0].innerHTML.includes('id="note-'+seat+'-1"'));assert.ok(rows[1].innerHTML.includes('id="mobile-note-'+seat+'-1"'));}
 console.log('MVT competition notes: independent fields and explicit empty notes passed.');
+
+// Player view shows exactly the selected seat, including an explicit blank.
+const seatStart=html.indexOf('const SEAT_NAMES='),seatEnd=html.indexOf('function updateCompetitionSeatPicker',seatStart);
+const seatNoteStart=html.indexOf('function formatSeatNote('),seatNoteEnd=html.indexOf('function formatChipNote(',seatNoteStart);
+const seatApi=new Function(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(seatStart,seatEnd)+'\n'+html.slice(seatNoteStart,seatNoteEnd)+'\n'+html.slice(noteStart,html.indexOf('function renderNoteCombined',noteStart))+'\nreturn {seatForRound,formatSeatNote};')();
+const seatRow={noteNs:'legacy NS',noteEo:'legacy EO',noteN:'only North',noteS:'',noteE:'only East',noteO:'only West'};
+assert.equal(seatApi.formatSeatNote(seatRow,'S'),'');
+assert.match(seatApi.formatSeatNote(seatRow,'N'),/only North/);
+assert.ok(!seatApi.formatSeatNote(seatRow,'N').includes('only East'));
+assert.equal(seatApi.formatSeatNote(seatRow,''),'');
+assert.equal(seatApi.seatForRound({competition:true,seat:'O'},'EO',0),'O');
+assert.equal(seatApi.seatForRound({competition:true,seat:'O'},'NS',1),'');
+assert.equal(seatApi.seatForRound({competition:true,seat:'O',roundSeats:{1:'S'}},'NS',1),'S');
+console.log('MVT competition player: single seat filtering passed.');
