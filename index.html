@@ -272,6 +272,7 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
   #s-gen2 .mobile-note-editor summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
   #s-gen2 .mobile-note-fields{display:grid;gap:8px;padding:4px 0 8px;}
   #s-gen2 .mobile-note-fields label{display:grid;gap:4px;font-weight:600;}
+  #s-gen2 .mobile-note-confirm{justify-self:end;min-height:36px;padding:7px 16px;border:1px solid var(--border);border-radius:8px;background:var(--bg3);color:var(--text);font:inherit;font-weight:600;cursor:pointer;}
   #s-gen2 .mobile-note-fields textarea{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:54px;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--bg3);color:var(--text);font:inherit;font-size:16px;resize:vertical;}
   #s-gen2 .mobile-note-fields .col-ns{color:var(--ns);}
   #s-gen2 .mobile-note-fields .col-eo{color:var(--eo);}
@@ -3068,6 +3069,24 @@ function openMobileNote(n, event){
   document.getElementById('mobile-note-'+(editorCompetition?'n':'ns')+'-'+n)?.focus();
 }
 
+function validateMobileNote(n){
+  const row = document.getElementById('noterow-'+n);
+  const details = row?.querySelector('details');
+  if(!details || !details.open) return;
+  for(const field of noteFields(editorCompetition)){
+    const input = document.getElementById('mobile-note-'+noteSide(field)+'-'+n);
+    if(input) editBoardNote(n, field, input);
+  }
+  if(details.contains(document.activeElement)) document.activeElement.blur();
+  details.open = false;
+  syncMobileNoteOpen(n, details);
+}
+function onMobileNoteKeydown(n,event){
+  if(event.key!=='Enter' || event.shiftKey || event.isComposing || event.keyCode===229) return;
+  event.preventDefault();
+  validateMobileNote(n);
+}
+
 // Les champs desktop et mobile éditent le même objet, sans reconstruire la ligne pendant la saisie.
 function editBoardNote(n, field, input){
   setDonne(n, field, input.value);
@@ -3110,7 +3129,8 @@ function buildTable() {
     noteTr.innerHTML = `<td colspan="3"><details class="mobile-note-editor" ontoggle="syncMobileNoteOpen(${i},this)">
       <summary><span class="mobile-note-preview">${renderEditorNotes(d) || 'Fermer'}</span></summary>
       <div class="mobile-note-fields">
-        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
+        ${fields.map(f=>`<label><span class="note-tag note-tag-${noteCamp(f)}">Note ${f.slice(4).toUpperCase()}</span><textarea rows="2" class="col-${noteCamp(f)}" id="mobile-note-${noteSide(f)}-${i}" enterkeyhint="done" onkeydown="onMobileNoteKeydown(${i},event)" oninput="editBoardNote(${i},'${f}',this)">${escapeHtml(boardNoteValue(d,f))}</textarea></label>`).join('')}
+        <button type="button" class="mobile-note-confirm" onclick="validateMobileNote(${i})">Valider</button>
       </div>
     </details></td>`;
     tbody.appendChild(noteTr);
