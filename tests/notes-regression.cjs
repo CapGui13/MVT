@@ -260,3 +260,23 @@ const pbnCache=new Function('hasValidGhToken','getToken','ghReadTextFile','visuP
   validToken=true;token='two';const fresh=pbnCache.read('session.json');resolveRead('new');assert.equal((await fresh)[0],'new');
   console.log('MVT loading UI: busy button, stable rows, PBN deduplication and revoked access passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
+
+// Inline edits must not mutate the confirmed session after a failed write or navigation.
+const chipStart=html.indexOf('async function saveListeDonneChip(');
+const chipEnd=html.indexOf('function showScreen(',chipStart);
+let chipToken='t',chipValid=true,uploadResolve,renderCount=0,notices=[];
+const chipWindow={_donnesFichier:'a.json'};
+const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
+function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textContent:'nouveau',style:{},setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),attrs};}
+(async()=>{
+  let el=chipEl(),p=chipApi.save(1,'noteNs','nouveau',el);
+  assert.equal(chipApi.data()[1].noteNs,'ancien');assert.equal(el.attrs.get('aria-busy'),'true');
+  const second=chipEl();await chipApi.save(1,'noteNs','autre',second);assert.equal(second.textContent,'ancien');
+  uploadResolve({ok:false,msg:'network'});await p;
+  assert.equal(chipApi.data()[1].noteNs,'ancien');assert.equal(el.textContent,'ancien');assert.ok(!el.attrs.has('aria-busy'));assert.equal(renderCount,0);
+  el=chipEl();p=chipApi.save(1,'noteNs','nouveau',el);uploadResolve({ok:true});await p;
+  assert.equal(chipApi.data()[1].noteNs,'nouveau');assert.equal(renderCount,1);
+  p=chipApi.save(1,'noteNs','stale',chipEl());chipWindow._donnesFichier='b.json';chipApi.setData({1:{ns:'3SA'}});
+  uploadResolve({ok:true});await p;assert.equal(chipApi.data()[1].ns,'3SA');assert.equal(chipApi.data()[1].noteNs,undefined);assert.equal(renderCount,1);
+  console.log('MVT inline save: pending state, duplicate prevention, rollback and stale response passed.');
+})().catch(err=>{console.error(err);process.exitCode=1;});
