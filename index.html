@@ -248,7 +248,6 @@
 #s-gen2 .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:var(--r2);border:1px solid var(--border);}
 #s-gen2 table{width:100%;border-collapse:collapse;font-size:13px;}
 #s-gen2 thead th{background:var(--bg3);padding:8px 10px;text-align:center;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--text2);}
-#s-gen2 #board-table-head .board-num-heading{width:36px;text-align:center;}
 thead th:first-child{border-radius:var(--r2) 0 0 0}
 thead th:last-child{border-radius:0 var(--r2) 0 0}
 #s-gen2 tbody tr{border-top:1px solid var(--border);}
@@ -264,25 +263,18 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
 @media (max-width:600px){
   #s-gen2.compact-notes tr.note-display-row.has-note,
   #s-gen2.compact-notes tr.note-display-row.note-open{display:table-row;}
-  /* Le contenu déplié ne doit jamais redimensionner les colonnes ni créer
-     un conteneur de scroll horizontal lors du focus d'un textarea. */
+  /* Conserver la géométrie historique des colonnes et éviter le scroll horizontal.
+     Le contenu déplié est isolé en largeur via contain:inline-size. */
   #s-gen2.compact-notes .table-wrap{overflow:hidden;overflow:clip;overflow-anchor:none;}
-  #s-gen2.compact-notes table{table-layout:fixed;}
-  #s-gen2.compact-notes #board-table-head th:first-child{width:72px;box-sizing:border-box;}
-  #s-gen2.compact-notes tbody td.num-cell{padding:9px 4px;min-width:0;box-sizing:border-box;}
-  #s-gen2.compact-notes .mobile-note-num-wrap{display:grid;grid-template-columns:minmax(0,1fr) 28px;column-gap:4px;align-items:center;}
-  #s-gen2.compact-notes .mobile-note-num{grid-column:1;grid-row:1;text-align:center;min-width:0;white-space:nowrap;}
-  #s-gen2.compact-notes .ce{min-width:0;box-sizing:border-box;}
+  #s-gen2.compact-notes tbody td.num-cell{position:relative;padding-right:30px;min-width:60px;}
   #s-gen2.compact-notes .mobile-note-fields label{min-width:0;}
   #s-gen2.compact-notes .mobile-note-fields textarea{font-size:16px;-webkit-user-select:text;user-select:text;}
-  #s-gen2.compact-notes .mobile-note-add{display:inline-flex;grid-column:2;grid-row:1;align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
-  /* Garder le même emplacement et la même hauteur lorsque le + est masqué. */
-  #s-gen2.compact-notes .mobile-note-num-wrap{min-height:32px;}
+  #s-gen2.compact-notes .mobile-note-add{display:inline-flex;position:absolute;right:2px;top:50%;transform:translateY(-50%);align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
   #s-gen2.compact-notes tr.has-note .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-open .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-display-row{border-top:0;}
   #s-gen2.compact-notes tr.note-display-row td{padding:0 10px;font-style:normal;}
-  #s-gen2 .mobile-note-editor{box-sizing:border-box;}
+  #s-gen2 .mobile-note-editor{box-sizing:border-box;contain:inline-size;}
   #s-gen2 .mobile-note-editor summary{display:block;list-style:none;cursor:pointer;min-height:32px;padding:7px 0 10px;line-height:1.4;overflow-wrap:anywhere;}
   #s-gen2 .mobile-note-editor summary::-webkit-details-marker{display:none;}
   #s-gen2 .mobile-note-editor summary::marker{content:"";}
@@ -809,7 +801,7 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
     <div class="table-wrap">
       <table id="main-table">
         <thead><tr id="board-table-head">
-          <th class="board-num-heading">#</th>
+          <th style="width:36px;text-align:center">#</th>
           <th>NS</th>
           <th>EO</th>
           <th id="th-note-ns">Note NS</th>
@@ -3274,7 +3266,7 @@ function editBoardNote(n, field, input){
 // ─── Table ────────────────────────────────────────────────────
 function buildTable() {
   const fields=noteFields(editorCompetition);
-  document.getElementById('board-table-head').innerHTML='<th class="board-num-heading">#</th><th>NS</th><th>EO</th>'+fields.map(f=>'<th class="seat-note-heading" id="th-note-'+noteSide(f)+'">Note '+f.slice(4).toUpperCase()+'</th>').join('');
+  document.getElementById('board-table-head').innerHTML='<th style="width:36px;text-align:center">#</th><th>NS</th><th>EO</th>'+fields.map(f=>'<th class="seat-note-heading" id="th-note-'+noteSide(f)+'">Note '+f.slice(4).toUpperCase()+'</th>').join('');
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
   for (let i = 1; i <= Math.max(sessionBoardCount,sessionBoardLimit(donnes)); i++) {
@@ -3288,7 +3280,7 @@ function buildTable() {
     const eoHtml = d.eo ? renderContract(d.eo, 'eo') : '';
 
     tr.innerHTML = `
-      <td class="num-cell" style="cursor:pointer;" onclick="openVisu(${i})"><span class="mobile-note-num-wrap"><span class="mobile-note-num">${i}</span><button type="button" class="mobile-note-add" aria-label="Ajouter une note à la donne ${i}" onclick="openMobileNote(${i},event)">+</button></span></td>
+      <td class="num-cell" style="cursor:pointer;" onclick="openVisu(${i})">${i}<button type="button" class="mobile-note-add" aria-label="Ajouter une note à la donne ${i}" onclick="openMobileNote(${i},event)">+</button></td>
       <td><div class="ce col-ns" contenteditable="true" spellcheck="false"
         data-n="${i}" data-field="ns" data-col="ns"
         >${nsHtml}</div></td>
