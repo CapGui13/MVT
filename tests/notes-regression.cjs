@@ -211,3 +211,52 @@ handlers.pointerdown(event(child));handlers.pointercancel(event(child));assert.o
 handlers.pointerdown(event(parent));handlers.scroll();assert.ok(!parent.set.has('mvt-pressed'));
 handlers.click(event(child,{detail:0,isTrusted:true}));assert.ok(child.set.has('mvt-pressed'));winHandlers.blur();assert.ok(!child.set.has('mvt-pressed'));
 console.log('MVT press feedback: pointer, touch, scroll, cancellation and keyboard passed.');
+
+// Professional loading UI: reuse unchanged rows and isolate pending PBN reads.
+assert.match(html,/\.screen\.active\{display:block;animation:mvtScreenEnter 300ms ease-out;\}/);
+assert.ok(!html.includes('startViewTransition'));
+assert.ok(html.includes('id="mvt-publish-btn"'));
+assert.ok(html.includes('role="status" aria-live="polite"'));
+const helperStart=html.indexOf('function mvtBusy(');
+const helperEnd=html.indexOf('function mvtDialog(',helperStart);
+const busy=new Function(html.slice(helperStart,helperEnd)+'\nreturn mvtBusy;')();
+const btnAttrs=new Map(),btnClasses=new Set();
+const busyButton={textContent:'Publier',disabled:false,setAttribute:(k,v)=>btnAttrs.set(k,v),removeAttribute:k=>btnAttrs.delete(k),classList:{add:k=>btnClasses.add(k),remove:k=>btnClasses.delete(k)}};
+const release=busy(busyButton,'Envoi…');
+assert.ok(busyButton.disabled&&btnClasses.has('mvt-busy')&&btnAttrs.get('aria-busy')==='true');
+assert.equal(busyButton.textContent,'Envoi…');
+release();
+assert.ok(!busyButton.disabled&&!btnClasses.has('mvt-busy')&&!btnAttrs.has('aria-busy'));
+assert.equal(busyButton.textContent,'Publier');
+
+const reconcileStart=html.indexOf('function reconcileDeleteRows(');
+const reconcileEnd=html.indexOf('let deleteListGeneration=',reconcileStart);
+let listRows=[],nextRows=[],rowAnimations=0;
+function makeRow(id,signature){
+  const row={id,dataset:{signature},remove(){listRows=listRows.filter(x=>x!==row);},replaceWith(other){listRows[listRows.indexOf(row)]=other;},animate(){rowAnimations++;}};
+  return row;
+}
+const fileList={get children(){return listRows;},insertBefore(node,before){listRows=listRows.filter(x=>x!==node);const index=before?listRows.indexOf(before):listRows.length;listRows.splice(index,0,node);}};
+const docMock={createElement:()=>({content:{children:nextRows}}),getElementById:()=>({classList:{contains:()=>true}})};
+const reconcile=new Function('document','window',html.slice(reconcileStart,reconcileEnd)+'\nreturn reconcileDeleteRows;')(docMock,{matchMedia:()=>({matches:false})});
+const rowA=makeRow('a','1'),rowB=makeRow('b','2');
+listRows=[rowA,rowB];nextRows=[makeRow('b','2'),makeRow('a','1'),makeRow('c','3')];
+reconcile(fileList,'');
+assert.equal(listRows[0],rowB);assert.equal(listRows[1],rowA);assert.equal(rowAnimations,1);
+nextRows=[makeRow('a','new'),makeRow('c','3')];reconcile(fileList,'');
+assert.equal(listRows.length,2);assert.ok(listRows[0]!==rowA);assert.equal(listRows[0].dataset.signature,'new');
+
+const cacheStart=html.indexOf('let _visuCache = {};');
+const cacheEnd=html.indexOf('async function openVisu(',cacheStart);
+const cacheSource=html.slice(cacheStart,html.indexOf('function prefetchSessionPbn(',cacheStart))+html.slice(html.indexOf('function prefetchSessionPbn(',cacheStart),html.indexOf('\n}',html.indexOf('function prefetchSessionPbn(',cacheStart))+2);
+let validToken=true,token='one',readsCount=0,resolveRead;
+const pbnCache=new Function('hasValidGhToken','getToken','ghReadTextFile','visuParsePBN',cacheSource+'\nreturn {read:readSessionPbn,prefetch:prefetchSessionPbn,invalidate:invalidateSessionPbn};')(()=>validToken,()=>token,()=>{readsCount++;return new Promise(r=>resolveRead=r);},text=>[text]);
+(async()=>{
+  const first=pbnCache.prefetch('session.json'),second=pbnCache.read('session.json');
+  assert.equal(readsCount,1);resolveRead('PBN');assert.equal((await first)[0],'PBN');assert.equal((await second)[0],'PBN');
+  assert.equal((await pbnCache.read('session.json'))[0],'PBN');assert.equal(readsCount,1);
+  pbnCache.invalidate('session.json');const stale=pbnCache.read('session.json').then(()=>false,()=>true);
+  validToken=false;resolveRead('old');assert.ok(await stale);
+  validToken=true;token='two';const fresh=pbnCache.read('session.json');resolveRead('new');assert.equal((await fresh)[0],'new');
+  console.log('MVT loading UI: busy button, stable rows, PBN deduplication and revoked access passed.');
+})().catch(err=>{console.error(err);process.exitCode=1;});
