@@ -362,10 +362,10 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 
 /* V63 — bloc compact, aucun score ni libellé. */
 #s-visu .par63-north{position:relative}
-#s-visu #par63-tile{position:absolute;inset:0 auto 0 0;width:calc(25% + 5px);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:7px;padding:3px 1px;border:0;border-radius:8px;background:transparent;color:#f0ebe0;cursor:pointer;font-variant-numeric:tabular-nums;line-height:1.15}
+#s-visu #par63-tile{position:absolute;inset:0 auto 0 0;width:calc(25% + 5px);display:flex;flex-direction:column;justify-content:center;align-items:stretch;gap:3px;padding:2px 1px;border:0;border-radius:8px;background:transparent;color:#f0ebe0;cursor:pointer;font-variant-numeric:tabular-nums;line-height:1.15;text-align:left}
 #s-visu #par63-tile[hidden],#s-visu #par63-details[hidden]{display:none!important}
-#s-visu .par63-contract{font-size:clamp(13px,4.2vw,21px);font-weight:750;white-space:nowrap;letter-spacing:-.4px}
-#s-visu .par63-note{font-size:clamp(13px,3.8vw,19px);font-weight:650;white-space:nowrap}
+#s-visu .par63-line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:2px;white-space:nowrap;font-size:clamp(9px,2.7vw,13px);letter-spacing:-.3px}#s-visu .par63-side{font-weight:550;opacity:.85}#s-visu .par63-contract{font-weight:750;white-space:nowrap;letter-spacing:-.3px}
+#s-visu .par63-note{font-size:inherit;font-weight:650;white-space:nowrap;text-align:right}#s-visu .par63-group+.par63-group{border-top:1px solid var(--border);padding-top:5px}
 #s-visu .par63-note[data-band=easy]{color:#b3edbd}#s-visu .par63-note[data-band=medium]{color:#f7d88d}#s-visu .par63-note[data-band=hard]{color:#ffb0a1}#s-visu .par63-note[data-band=unknown]{color:#abc0ae}
 #s-visu #par63-details{margin-top:8px;border:1px solid var(--border);background:var(--bg2);border-radius:8px;padding:10px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:5px}
 #s-visu #par63-details select{max-width:100%;font-size:14px;background:var(--bg2);color:var(--text);border:1px solid var(--border);padding:4px}
@@ -4639,6 +4639,7 @@ async function saveModalToken(button=null){
   closeTokenModal();
 }
 function clearPrivateSessionData(){
+  visuSessionRows={};
   try{cancelSessionOpen();}catch(e){}
   try{deleteListGeneration++;}catch(e){}
   try{chipSaveBusy=null;}catch(e){}
@@ -4767,7 +4768,7 @@ const VISU_CW    = ['N','E','S','W'];
 const VISU_FR    = {N:'Nord',S:'Sud',E:'Est',W:'Ouest'};
 const vEsc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
-let visuDeals = [], visuIdx = 0;
+let visuDeals = [], visuIdx = 0, visuSessionRows = {};
 
 let _visuCache = {};
 const pendingPbnReads=new Map();
@@ -4813,22 +4814,59 @@ const MVTPar63 = (()=>{
  const seats='NESW', suits='SHDC', labels={N:'Nord',E:'Est',S:'Sud',W:'Ouest'}, symbols={N:'SA',NT:'SA',S:'♠',H:'♥',D:'♦',C:'♣'};
  function parts(raw){raw=String(raw||'').trim();if(/^(PASS(?:ED OUT)?|0)$/i.test(raw))return [{contract:'Passe',seats:'',target:null,trump:null}];if(!raw)return [];
  const result=[];for(const p of raw.split(';')){const m=/^\s*(NS|EW|N|E|S|W)\s+([1-7])(NT|N|S|H|D|C)(XX|X)?(=|[+-]\d+)?\s*$/.exec(p);if(!m)return [];const [,s,l,t,d='',diff='=']=m,target=+l+6+(diff==='='?0:Number(diff));if(target<1||target>13)return [];result.push({contract:l+symbols[t]+d+(diff==='='?'':diff),seats:s,trump:t==='N'||t==='NT'?-1:suits.indexOf(t),target});}return result;}
- function candidates(d,cache){const result=[];for(const p of parts(d.ParContract)){if(!p.seats){result.push({...p,seat:null,r:null});continue;}
- const denom=p.trump===-1?'NT':suits[p.trump], table=d._difficultyDD||{};const complete=[...p.seats].every(s=>Number.isInteger(table[s+':'+denom]));const eligible=complete?[...p.seats].filter(s=>table[s+':'+denom]===p.target):[];
- if(!eligible.length){result.push({...p,seat:null,r:null});continue;}
- for(const seat of eligible){let r=null;try{r=cache?.lookup(d.Deal,seats.indexOf(seat),p.trump,p.target)||null;}catch(_){} result.push({...p,seat,r});}}
- return result;}
+ function sessionParts(row){
+  const out=[],seen=new Set(),fr={SA:-1,P:0,C:1,K:2,T:3};
+  for(const [field,side,group] of [['ns','NS','NS'],['eo','EO','EW']]){
+   const value=typeof row?.[field]==='string'?row[field]:'';
+   for(const raw of value.split(';')){
+    const label=raw.trim();if(!label)continue;
+    const m=/^([1-7])(SA|P|C|K|T)(XX|X)?(=|[+-]\d+)?$/i.exec(label);
+    if(!m){out.push({contract:label,side,seats:'',target:null,trump:null,invalid:true});continue;}
+    const [,l,t,d='',diff='=']=m,target=+l+6+(diff==='='?0:Number(diff));
+    const contract=l+t.toUpperCase()+d.toLowerCase()+(diff==='='?'':diff),id=side+'|'+contract;
+    if(seen.has(id))continue;seen.add(id);
+    out.push({contract,side,seats:group,trump:fr[t.toUpperCase()],target,negative:diff.startsWith('-')});
+   }
+  }return out;
+ }
+ function candidates(d,cache,row){
+  const result=[],source=row===undefined?parts(d.ParContract).map(p=>({...p,side:/^[NS]/.test(p.seats)?'NS':p.seats?'EO':'',negative:p.contract.includes('-')})):sessionParts(row);
+  for(const p of source){
+   if(!p.seats||p.target<1||p.target>13){result.push({...p,seat:null,r:null});continue;}
+   const denom=p.trump===-1?'NT':suits[p.trump],table=d._difficultyDD||{};
+   const eligible=[...p.seats].filter(s=>Number.isInteger(table[s+':'+denom])&&(p.negative?table[s+':'+denom]===p.target:table[s+':'+denom]>=p.target));
+   if(!eligible.length){result.push({...p,seat:null,r:null});continue;}
+   for(const seat of eligible){let r=null;try{r=cache?.lookup(d.Deal,seats.indexOf(seat),p.trump,p.target)||null;}catch(_){} result.push({...p,seat,r});}
+  }return result;
+ }
+ function groups(d,cache,row){
+  const m=new Map();for(const c of candidates(d,cache,row)){const k=c.side+'|'+c.contract;if(!m.has(k))m.set(k,{side:c.side,contract:c.contract,choices:[]});m.get(k).choices.push(c);}
+  return [...m.values()].map(g=>{const complete=g.choices.every(c=>!!c.r);const valid=g.choices.filter(c=>Number.isInteger(c.r?.note)).sort((a,b)=>a.r.note-b.r.note);return {...g,note:complete&&valid.length?valid[0].r.note:null,best:complete&&valid.length?valid[0].seat:null};});
+ }
  function readSidecar(data){if(!data||data.version!==55||!Array.isArray(data.entries)||data.entries.length>2000)throw Error('Cache de difficulté invalide');return MVTDifficultyCache56.create(data.entries);}
  async function fetchSidecar(path,token){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);try{const {owner,repo}=getGhContext();const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath('difficulty-v55/'+path+'.json')}?ref=main&t=${Date.now()}`;const r=await fetch(url,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'},signal:controller.signal});if(!r.ok)return null;const body=await r.json();if(typeof body.content!=='string'||body.content.length>2000000)return null;const bytes=Uint8Array.from(atob(body.content.replace(/\s/g,'')),c=>c.charCodeAt(0));return readSidecar(JSON.parse(new TextDecoder().decode(bytes)));}catch(_){return null;}finally{clearTimeout(timer);}}
- function mount(root,d,cache){const tile=root.querySelector('#par63-tile');if(!tile)return;const cs=candidates(d,cache);if(!cs.length){tile.hidden=true;return;}tile.hidden=false;const selected=cs.findIndex(c=>c.r?.note!=null);let i=selected<0?0:selected;const panel=root.querySelector('#par63-details'),contract=tile.querySelector('.par63-contract'),note=tile.querySelector('.par63-note');
- function paint(){const c=cs[i],n=c.r?.note??null;contract.textContent=c.contract;note.textContent=n===null?'—':n+'/10';note.dataset.band=n===null?'unknown':n<=3?'easy':n<=5?'medium':'hard';tile.title=c.seat?labels[c.seat]+' · '+(c.r?.status||'note indisponible'):'Note indisponible';tile.setAttribute('aria-label',c.contract+', '+tile.title+(n===null?'':', '+n+' sur 10')+'. Afficher les détails');panel.replaceChildren();if(cs.length>1){const select=document.createElement('select');select.setAttribute('aria-label','Contrat et déclarant');cs.forEach((v,j)=>{const o=document.createElement('option');o.value=j;o.textContent=v.contract+(v.seat?' · '+labels[v.seat]:' · déclarant non confirmé');select.append(o);});select.value=i;select.onchange=()=>{i=Number(select.value);paint();};panel.append(select);}
- const line=document.createElement('div');line.textContent=(c.seat?labels[c.seat]+' · ':'')+(n===null?'Note indisponible':n+'/10 · estimation '+c.r.status);panel.append(line);if(c.r?.flags?.length){const line=document.createElement('div');line.textContent=c.r.flags.join(' · ');panel.append(line);}if(c.r?.evidence?.length){const line=document.createElement('div');line.textContent=c.r.evidence.map(x=>String(x.label)).join(' · ');panel.append(line);}}
- panel.hidden=true;tile.setAttribute('aria-expanded','false');tile.onclick=()=>{panel.hidden=!panel.hidden;tile.setAttribute('aria-expanded',String(!panel.hidden));};paint();}
- return {parts,candidates,readSidecar,fetchSidecar,mount};
+ function mount(root,d,cache,row){
+  const tile=root.querySelector('#par63-tile'),panel=root.querySelector('#par63-details');if(!tile||!panel)return;
+  const gs=groups(d,cache,row);tile.replaceChildren();panel.replaceChildren();tile.hidden=!gs.length;panel.hidden=true;tile.setAttribute('aria-expanded','false');
+  if(!gs.length)return;
+  for(const g of gs){
+   const line=document.createElement('span');line.className='par63-line';
+   const side=document.createElement('span');side.className='par63-side';side.textContent=g.side;
+   const c=document.createElement('span');c.className='par63-contract';c.textContent=g.contract;
+   const n=document.createElement('span');n.className='par63-note';n.textContent=g.note===null?'—':g.note+'/10';n.dataset.band=g.note===null?'unknown':g.note<=3?'easy':g.note<=5?'medium':'hard';
+   line.append(side,c,n);tile.append(line);
+   const detail=document.createElement('div');detail.className='par63-group';const heading=document.createElement('strong');heading.textContent=g.side+' '+g.contract+(g.best?' · '+labels[g.best]:'');detail.append(heading);
+   for(const v of g.choices){const item=document.createElement('div');item.textContent=(v.seat?labels[v.seat]+' : ':'')+(v.r?.note!=null?v.r.note+'/10 · '+v.r.status:v.r?'Note indéterminée':v.seat?'Calcul non disponible':'Contrat non réalisable ou non reconnu');detail.append(item);if(v.r?.flags?.length){const x=document.createElement('div');x.textContent=v.r.flags.join(' · ');detail.append(x);}if(v.r?.evidence?.length){const x=document.createElement('div');x.textContent=v.r.evidence.map(e=>String(e.label)).join(' · ');detail.append(x);}}
+   panel.append(detail);
+  }
+  tile.title='Contrats de séance et difficulté estimée';tile.setAttribute('aria-label',gs.map(g=>g.side+' '+g.contract+' '+(g.note===null?'note indisponible':g.note+' sur 10')).join(', ')+'. Afficher les détails');tile.onclick=()=>{panel.hidden=!panel.hidden;tile.setAttribute('aria-expanded',String(!panel.hidden));};
+ }
+ return {parts,sessionParts,candidates,groups,readSidecar,fetchSidecar,mount};
 })();
 
 
 async function openVisu(boardNum) {
+  visuSessionRows=document.getElementById('s-gen2').classList.contains('active')?donnes:donnesData;
   const fname = window._donnesFichier;
   const expectedPbnFname = fname ? fname.replace('.json', '.pbn') : '';
 
@@ -4868,7 +4906,7 @@ async function openVisu(boardNum) {
         if(parGeneration!==par63Generation||deals!==visuDeals||!hasValidGhToken()||getToken()!==token||window._donnesFichier!==fname)return;
         par63Cache=cache;
         if(cache&&document.getElementById('s-visu').classList.contains('active')){
-          try{MVTPar63.mount(document.getElementById('visu-content'),visuDeals[visuIdx],cache);}catch(_){}
+          try{MVTPar63.mount(document.getElementById('visu-content'),visuDeals[visuIdx],cache,visuSessionRow(visuDeals[visuIdx]));}catch(_){}
         }
       }).catch(()=>{});
     }
@@ -4888,6 +4926,8 @@ function visuNav(dir) {
   const n = visuIdx + dir;
   if(n >= 0 && n < visuDeals.length){ visuIdx = n; visuRender(n); window.scrollTo(0,0); }
 }
+
+function visuSessionRow(d){return visuSessionRows?.[Number(d.Board)]||{};}
 
 function visuRender(i) {
   const d = visuDeals[i];
@@ -4917,7 +4957,7 @@ function visuRender(i) {
     <div class="diag-card">${visuRenderDiag(hands, dealer, vul)}</div><div id="par63-details" hidden></div>`;
 
   document.getElementById('visu-content').innerHTML = html;
-  try{MVTPar63.mount(document.getElementById('visu-content'),d,par63Cache);}catch(_){}
+  try{MVTPar63.mount(document.getElementById('visu-content'),d,par63Cache,visuSessionRow(d));}catch(_){}
 }
 
 function visuParsePBN(text) {
@@ -5013,7 +5053,7 @@ function visuRenderDiag(hands, dealer, vul) {
   };
 
   return `<div class="diag-grid">
-    <div class="diag-row diag-row-ns par63-north"><button type="button" id="par63-tile" hidden aria-controls="par63-details" aria-expanded="false"><span class="par63-contract"></span><span class="par63-note"></span></button>${handBox('N', true)}</div>
+    <div class="diag-row diag-row-ns par63-north"><button type="button" id="par63-tile" hidden aria-controls="par63-details" aria-expanded="false"></button>${handBox('N', true)}</div>
     <div class="diag-row">
       <div class="diag-col">${handBox('W', false)}</div>
       <div class="compass-cell"><div class="compass">
