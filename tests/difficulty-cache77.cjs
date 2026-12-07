@@ -16,22 +16,28 @@ const store=create(async(name,s,old,signal)=>{calls++;if(deferred)return deferre
  let release;deferred=new Promise(r=>release=r);store.stale('x');const old=store.read('x','a');await Promise.resolve();store.clear();scope='b';release({status:'ok',cache:notes});assert.equal(await old,null);assert.equal(store.peek('x','b'),null);
  deferred=null;mode='ok';for(let i=0;i<10;i++)await store.read('s'+i,'b');assert.equal(store.peek('s0','b'),null);assert.ok(store.peek('s9','b'));
  store.forget('s9');assert.equal(store.peek('s9','b'),null);
- // Visualizer: no re-creation of score rows on refresh, details stay open.
+ // Separate camps, stable rows on refresh, no diagnostic panel or clickable note.
  class El{constructor(){this.children=[];this.dataset={};this.attrs={};this.style={};this.hidden=true;this.textContent='';}append(...els){this.children.push(...els)}replaceChildren(){this.children=[]}setAttribute(k,v){this.attrs[k]=v}getAttribute(k){return this.attrs[k]}}
  const doc={createElement:()=>new El()};
  const s=h.indexOf('/* V56 —'),e=h.indexOf('async function openVisu',s);
  const api=new Function('document',h.slice(s,e)+'\nreturn MVTPar63;')(doc);
- const tile=new El(),panel=new El(),root={querySelector:s=>s==='#par63-tile'?tile:panel};
+ const tile=new El(),root={querySelector:s=>s==='#par63-tile'?tile:null};
  const d={Deal:'test',_difficultyDD:{'N:C':12,'S:C':12,'N:NT':10,'S:NT':10,'E:S':9,'W:S':9}};
  const row={ns:'6T ; 4SA',eo:'6Px-3'};
  const c1={lookup:(deal,p,t,target)=>t===3?null:{note:2,status:'partielle'}};
  const c2={lookup:(deal,p,t,target)=>({note:t===3?10:2,status:'partielle'})};
- api.mount(root,d,c1,row,'ok');assert.equal(tile.children.length,3);assert.deepEqual(tile.children.map(x=>x.dataset.side),['NS','NS','EO']);assert.equal(tile.children[0].children[2].textContent,'—');
- tile.onclick();assert.equal(panel.hidden,false);const nodes=[...tile.children],note=nodes[0].children[2];
- api.mount(root,d,c2,row,'ok');assert.equal(tile.children[0],nodes[0]);assert.equal(tile.children[0].children[2],note);assert.equal(note.textContent,'10/10');assert.equal(panel.hidden,false);
- api.mount(root,d,c2,row,'ok');assert.equal(tile.children[1],nodes[1]);
- api.mount(root,d,null,{ns:'4P chute / 3SA',eo:''},'ok');assert.equal(tile.children[0].children[2].textContent,'N/D');
- api.mount(root,d,null,row,'error');assert.equal(tile.children[0].children[2].textContent,'N/D');
+ api.mount(root,d,c1,row,'ok');
+ assert.equal(tile.children.length,2);
+ assert.deepEqual(tile.children.map(x=>x.dataset.side),['NS','EO']);
+ assert.deepEqual(tile.children.map(x=>x.children.length),[2,1]);
+ assert.equal(tile.children[0].children[0].children[2].textContent,'—');
+ const ns=tile.children[0],eo=tile.children[1],line=ns.children[0],note=line.children[2];
+ api.mount(root,d,c2,row,'ok');assert.equal(tile.children[0],ns);assert.equal(tile.children[1],eo);assert.equal(ns.children[0],line);assert.equal(line.children[2],note);assert.equal(note.textContent,'10/10');
+ assert.equal(tile.onclick,undefined);assert.ok(!h.includes('par63-details'));assert.ok(h.includes('<div id="par63-tile" role="group" hidden>'));
+ api.mount(root,d,c2,{ns:'',eo:'6Px-3'},'ok');assert.equal(tile.children.length,1);assert.equal(tile.children[0].dataset.side,'EO');
+ api.mount(root,d,null,{ns:'4P chute / 3SA',eo:''},'ok');assert.equal(tile.children[0].children[0].children[2].textContent,'N/D');
+ api.mount(root,d,null,row,'error');assert.equal(tile.children[0].children[0].children[2].textContent,'N/D');
+ api.mount(root,d,null,{ns:'',eo:''},'ok');assert.equal(tile.hidden,true);assert.equal(tile.children.length,0);
  assert.equal(api.groups(d,c2,row).some(g=>g.pending),false);assert.equal(api.groups(d,c1,row).some(g=>g.pending),true);
- console.log('V77: cache, coalescing, TTL, network fallback, stale refresh, access cancellation, LRU, stable rows/details, pending/error passed');
+ console.log('Difficulty: cache, stable separate camps, no diagnostic click, pending/error passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});
