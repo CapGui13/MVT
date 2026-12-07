@@ -267,8 +267,15 @@ thead th:last-child{border-radius:0 var(--r2) 0 0}
   #s-gen2.compact-notes .mobile-note-add{display:inline-flex;position:absolute;right:2px;top:50%;transform:translateY(-50%);align-items:center;justify-content:center;width:28px;height:32px;padding:0;border:0;background:transparent;color:var(--text2);font:inherit;font-size:21px;font-weight:400;cursor:pointer;}
   #s-gen2.compact-notes tr.has-note .mobile-note-add{display:none;}
   #s-gen2.compact-notes tr.note-open .mobile-note-add{display:none;}
-  #s-gen2.compact-notes tr.note-display-row td{padding:0 10px 6px;font-style:normal;}
-  #s-gen2 .mobile-note-editor summary{cursor:pointer;min-height:32px;padding:7px 0;line-height:1.4;overflow-wrap:anywhere;}
+  #s-gen2.compact-notes tr.note-display-row{border-top:0;}
+  #s-gen2.compact-notes tr.note-display-row td{padding:0 10px;font-style:normal;}
+  #s-gen2 .mobile-note-editor{box-sizing:border-box;}
+  #s-gen2 .mobile-note-editor summary{display:block;list-style:none;cursor:pointer;min-height:32px;padding:7px 0 10px;line-height:1.4;overflow-wrap:anywhere;}
+  #s-gen2 .mobile-note-editor summary::-webkit-details-marker{display:none;}
+  #s-gen2 .mobile-note-editor summary::marker{content:"";}
+  #s-gen2 .mobile-note-editor summary.mvt-pressed{scale:1;transition:filter 70ms ease!important;}
+  #s-gen2 .mobile-note-add.mvt-pressed{scale:1;transition:filter 70ms ease!important;}
+  #s-gen2 .mobile-note-editor.note-moving{overflow:hidden;overflow-anchor:none;}
   #s-gen2 .mobile-note-editor summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
   #s-gen2 .mobile-note-motion{display:block;box-sizing:border-box;overflow-anchor:none;}
   #s-gen2 .mobile-note-motion.note-moving{overflow:hidden;}
@@ -3047,7 +3054,9 @@ function syncNoteRow(n){
   if(mainRow) mainRow.classList.toggle('has-note', has);
   if(!row) return;
   row.classList.toggle('has-note', has);
-  row.querySelector('.mobile-note-preview').innerHTML = renderEditorNotes(d) || 'Fermer';
+  const preview=row.querySelector('.mobile-note-preview');
+  const next=renderEditorNotes(d)||'Fermer';
+  if(preview.innerHTML!==next) preview.innerHTML=next;
 }
 
 // Défilement contextuel réservé à l'éditeur compact des notes.
@@ -3130,37 +3139,40 @@ function animateMobileNote(n,details,open){
   if(!fields) return;
   const prior=mobileNoteAnimations.get(details);
   if(prior?.open===open || (!prior && details.open===open)) return;
-  const from=details.open?fields.getBoundingClientRect().height:0;
-  if(prior){prior.animation.cancel();mobileNoteAnimations.delete(details);fields.classList.remove('note-moving');}
+  // Une note existante conserve son résumé fixe. Pour une note vide,
+  // le résumé et les champs entrent/sortent ensemble, sans ligne fantôme.
+  const row=document.getElementById('noterow-'+n);
+  const target=prior?.target || (row?.classList.contains('has-note')?fields:details);
+  const from=details.open?target.getBoundingClientRect().height:0;
+  if(prior){prior.animation.cancel();mobileNoteAnimations.delete(details);prior.target.classList.remove('note-moving');}
   if(open){
     details.open=true;
     syncMobileNoteOpen(n,details);
   }else if(fields.contains(document.activeElement)){
     document.activeElement.blur();
   }
-  const to=open?fields.getBoundingClientRect().height:0;
+  const to=open?target.getBoundingClientRect().height:0;
   const finish=()=>{
     details.open=open;
     syncMobileNoteOpen(n,details);
     scheduleMobileNoteScroll(n,details);
   };
-  if(!fields.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+  if(!target.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches){
     finish();return;
   }
-  // Animer un bloc externe, sans contraindre la hauteur intrinsèque de la grille.
-  fields.classList.add('note-moving');
-  const animation=fields.animate([
+  target.classList.add('note-moving');
+  const animation=target.animate([
     {height:from+'px',opacity:from===0?0:1},
     {height:to+'px',opacity:open?1:0}
   ],{duration:340,easing:'cubic-bezier(.22,.61,.36,1)',fill:'both'});
-  const job={animation,open};
+  const job={animation,open,target};
   mobileNoteAnimations.set(details,job);
   animation.onfinish=()=>{
     if(mobileNoteAnimations.get(details)!==job) return;
     mobileNoteAnimations.delete(details);
     details.open=open;
     animation.cancel();
-    fields.classList.remove('note-moving');
+    target.classList.remove('note-moving');
     finish();
   };
 }
