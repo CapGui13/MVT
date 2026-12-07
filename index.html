@@ -16,13 +16,9 @@
   body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;background:var(--bg);color:var(--text);min-height:100dvh;padding-bottom:env(safe-area-inset-bottom);touch-action:manipulation;-webkit-user-select:none;user-select:none;}
   .wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}
   .screen{display:none}
-  .screen.active{display:block;animation:screenIn 0.2s ease forwards}
-  #s-jeu.active{animation:screenInFixed 0.2s ease forwards}
-  /* #s-gen2 contient des éléments position:fixed (barre "Publier", toast) : l'animation
-     screenIn standard laisse un transform résiduel qui casse leur ancrage au viewport. */
-  #s-gen2.active{animation:screenInFixed 0.2s ease forwards}
-  @keyframes screenIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
-  @keyframes screenInFixed{from{opacity:0}to{opacity:1}}
+  /* Navigation immédiate : l'écran est visible dès son activation, sans fondu ni translation.
+     Aucun transform d'animation ne perturbe les éléments position:fixed. */
+  .screen.active{display:block}
   #s-jeu{display:none;flex-direction:column}
   #s-jeu.active{display:flex;position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;bottom:0;padding:1.5rem 1rem;overflow:hidden;overscroll-behavior:none;background:var(--bg);}
   .header{display:flex;align-items:center;gap:12px;margin-bottom:1.5rem}
