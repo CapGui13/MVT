@@ -72,6 +72,12 @@
 
   .section-title{font-size:15px;font-weight:600;color:var(--text);margin-bottom:.3rem}
   .section-sub{font-size:12px;color:var(--text2);margin-bottom:.8rem}
+  /* Réserver les deux lignes avant la réponse du moniteur Gmail : aucun saut de la liste. */
+  #gmail-home-header{grid-template-rows:minmax(25px,auto) minmax(22px,auto)!important;}
+  #gmail-import-home{grid-template-rows:minmax(25px,auto) minmax(22px,auto);grid-template-rows:subgrid;}
+  #gmail-import-check[hidden]{display:inline-block;visibility:hidden;pointer-events:none;}
+  #gmail-import-times{min-width:5ch;}
+  #gmail-import-status{min-height:20px;}
   @media(max-width:420px){
     #gmail-home-header{--gmail-header-gap:4px;--gmail-inner-gap:3px;--gmail-check-column:1 / span 2;--gmail-status-size:11px;--gmail-time-size:11px;--gmail-import-size:11px;--gmail-import-padding:6px;}
     #gmail-home-header .section-title{font-size:13px;}
