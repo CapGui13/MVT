@@ -4852,15 +4852,26 @@ function readSessionPbn(fname){
   if(_visuCache[key])invalidateSessionPbn(fname);
   const pending=pendingPbnReads.get(key);
   if(pending&&pending.token===token)return pending.promise;
-  const entry={token,sha,promise:null};let actualSha=null;
-  entry.promise=ghReadTextFile(path,'main',v=>actualSha=v).then(text=>{
-    if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
-    const deals=visuParsePBN(text);
-    _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
-    const keys=Object.keys(_visuCache);
-    if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
-    return deals;
-  }).finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
+  const entry={token,sha,promise:null};
+  entry.promise=(async()=>{
+    let requestedSha=sha;
+    for(let attempt=0;attempt<2;attempt++){
+      let actualSha=null;
+      const text=await ghReadTextFile(path,'main',v=>actualSha=v);
+      if(!hasValidGhToken()||getToken()!==token||pendingPbnReads.get(key)!==entry)throw new Error('Lecture remplacée.');
+      const currentSha=currentSessionVersion(path);
+      if(attempt===0&&currentSha&&currentSha!==requestedSha&&actualSha!==currentSha){
+        requestedSha=currentSha;continue;
+      }
+      const deals=visuParsePBN(text);
+      if(!currentSha||currentSha===actualSha){
+        _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
+        const keys=Object.keys(_visuCache);
+        if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
+      }
+      return deals;
+    }
+  })().finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
   pendingPbnReads.set(key,entry);
   return entry.promise;
 }

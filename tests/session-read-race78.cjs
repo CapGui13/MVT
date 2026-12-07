@@ -29,5 +29,12 @@ const tick=()=>new Promise(r=>setImmediate(r));
  // An explicit delete/rename invalidation still cancels old reads.
  s=setup();const deleted=s.api.read(s.name);const rejected=assert.rejects(deleted,/Lecture remplacée/);
  s.api.forget(s.name);s.reads[0].resolve('old');await rejected;
+ // The PBN reader uses the same shared-retry rule.
+ const start=html.indexOf('let _visuCache = {};'),end=html.indexOf('let par63Cache=',start);
+ const pbnRead=[],pbnName='session.pbn';let version='old',pbnAccess=true;
+ const pbn=new Function('getToken','hasValidGhToken','ghReadTextFile','visuParsePBN','currentSessionVersion','prefetchSessionDifficulty','difficultyName',html.slice(start,end)+'\nreturn {read:readSessionPbn,prefetch:prefetchSessionPbn,invalidate:invalidateSessionPbn};')(()=> 't',()=>pbnAccess,(name,ref,onVersion)=>new Promise(resolve=>pbnRead.push(sha=>{onVersion(sha);resolve(sha);})),x=>[x],()=>version,()=>Promise.resolve(null),x=>x.replace(/\.json$/i,'.pbn'));
+ const pbnA=pbn.prefetch(pbnName);version='new';const pbnB=pbn.read(pbnName);
+ assert.equal(pbnRead.length,1);pbnRead[0]('old');await tick();assert.equal(pbnRead.length,2);
+ pbnRead[1]('new');assert.deepEqual(await pbnA,['new']);assert.deepEqual(await pbnB,['new']);assert.deepEqual(await pbn.read(pbnName),['new']);assert.equal(pbnRead.length,2);
  console.log('Session race: first inventory, concurrent revision, shared retry, access revocation and explicit invalidation passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
