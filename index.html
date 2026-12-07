@@ -1199,13 +1199,50 @@ const sessionJsonCache=new Map(),sessionJsonPending=new Map();
 let sessionDirectory={token:null,at:0,versions:new Map()};
 let loadedSessionRevision=null;
 const SESSION_DIRECTORY_TTL=30000;
+function mobileSessionPrefetch(){
+  return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+}
+let mobileSessionObserver=null;
+const mobileSessionQueue=new Set();
+function stopMobileSessionPrefetch(){
+  mobileSessionObserver?.disconnect();mobileSessionObserver=null;mobileSessionQueue.clear();
+}
+function drainMobileSessionQueue(){
+  if(!mobileSessionPrefetch()||!hasValidGhToken()){mobileSessionQueue.clear();return;}
+  while(mobileSessionQueue.size&&sessionJsonPending.size<4){
+    const fname=mobileSessionQueue.values().next().value;
+    mobileSessionQueue.delete(fname);
+    warmSessionJson(fname);
+  }
+}
+function observeMobileSessions(list){
+  if(!mobileSessionPrefetch())return;
+  stopMobileSessionPrefetch();
+  if(!list||!hasValidGhToken())return;
+  const rows=[...list.children].filter(row=>row.dataset.fname);
+  if(typeof IntersectionObserver==='undefined'){
+    for(const row of rows.slice(0,8))mobileSessionQueue.add(row.dataset.fname);
+    drainMobileSessionQueue();return;
+  }
+  mobileSessionObserver=new IntersectionObserver(entries=>{
+    for(const entry of entries){
+      const name=entry.target.dataset.fname;
+      if(!name)continue;
+      if(entry.isIntersecting)mobileSessionQueue.add(name);
+      else mobileSessionQueue.delete(name);
+    }
+    drainMobileSessionQueue();
+  },{root:null,rootMargin:'180px 0px',threshold:0});
+  for(const row of rows)mobileSessionObserver.observe(row);
+}
 function clearSessionJsonCache(){
+  stopMobileSessionPrefetch();
   sessionJsonCache.clear();sessionJsonPending.clear();
   sessionDirectory={token:null,at:0,versions:new Map()};
   loadedSessionRevision=null;
 }
 function forgetSessionJson(fname){
-  sessionJsonCache.delete(fname);sessionJsonPending.delete(fname);
+  sessionJsonCache.delete(fname);sessionJsonPending.delete(fname);mobileSessionQueue.delete(fname);
   sessionDirectory.versions.delete(fname);
 }
 function rememberSessionDirectory(files){
@@ -1217,7 +1254,7 @@ function rememberSessionDirectory(files){
   for(const [name,entry] of sessionJsonCache)if(versions.get(name)!==entry.sha)sessionJsonCache.delete(name);
 }
 function currentSessionVersion(fname){
-  if(!hasValidGhToken()||sessionDirectory.token!==getToken()||Date.now()-sessionDirectory.at>SESSION_DIRECTORY_TTL)return null;
+  if(!hasValidGhToken()||sessionDirectory.token!==getToken()||Date.now()-sessionDirectory.at>(mobileSessionPrefetch()?120000:SESSION_DIRECTORY_TTL))return null;
   return sessionDirectory.versions.get(fname)||null;
 }
 function readSessionJson(fname){
@@ -1237,10 +1274,13 @@ function readSessionJson(fname){
     const result={token,sha:actualSha,at:Date.now(),text:JSON.stringify(data)};
     if(actualSha&&(!currentSessionVersion(fname)||currentSessionVersion(fname)===actualSha)){
       sessionJsonCache.delete(fname);sessionJsonCache.set(fname,result);
-      while(sessionJsonCache.size>12)sessionJsonCache.delete(sessionJsonCache.keys().next().value);
+      while(sessionJsonCache.size>(mobileSessionPrefetch()?32:12))sessionJsonCache.delete(sessionJsonCache.keys().next().value);
     }
     return result;
-  }).finally(()=>{if(sessionJsonPending.get(fname)===entry)sessionJsonPending.delete(fname);});
+  }).finally(()=>{
+    if(sessionJsonPending.get(fname)===entry)sessionJsonPending.delete(fname);
+    if(mobileSessionPrefetch())queueMicrotask(drainMobileSessionQueue);
+  });
   sessionJsonPending.set(fname,entry);
   return entry.promise.then(r=>({data:JSON.parse(r.text),sha:r.sha}));
 }
@@ -1251,7 +1291,8 @@ function warmSessionJson(fname){
   if(sessionJsonPending.size>=4)return;
   void readSessionJson(fname).catch(()=>{});
 }
-function warmVisibleSessions(names){
+function warmVisibleSessions(names,list=null){
+  if(mobileSessionPrefetch()&&list){observeMobileSessions(list);return;}
   for(const name of names.slice(0,4))warmSessionJson(name);
 }
 function sessionExpectedSha(fname){
@@ -1612,6 +1653,7 @@ function goTo(to){
   const screens=appScreens;
   const current=screens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current===to)return;
+  if(current==='s-tournoi'||current==='s-delete')stopMobileSessionPrefetch();
   if(current){
     screenScrollPos[current]=window.scrollY;
     navHistory.push(current);
@@ -1627,8 +1669,10 @@ function goBack(){
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
   const prev=navHistory.pop();
+  if(current==='s-tournoi'||current==='s-delete')stopMobileSessionPrefetch();
   const target=document.getElementById(prev);
   target.classList.add('active');
+  if(prev==='s-delete')observeMobileSessions(document.getElementById('delete-list'));
   if((prev==='s-liste-donnes' || prev==='s-gen2' || prev==='s-delete' || prev==='s-tournoi') && screenScrollPos[prev]!==undefined){
     requestAnimationFrame(()=>window.scrollTo(0, screenScrollPos[prev]));
   }
@@ -2220,6 +2264,12 @@ async function _initTournoiInner(token,valid){
     // Afficher les nouveaux fichiers et conserver les cartes déjà présentes.
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||[...list.children].some(el=>el.dataset.fname));
     writeTournoiCache(snapshot);
+    if(mobileSessionPrefetch()){
+      // Les séances en haut de liste passent avant les anciennes séances.
+      const order=new Map([...list.children].map((node,i)=>[node.dataset.fname,i]));
+      snapshot.missing.sort((a,b)=>(order.get(a)??Infinity)-(order.get(b)??Infinity));
+      if(!snapshot.missing.length)observeMobileSessions(list);
+    }
     let cursor=0;
     async function countWorker(){
       while(valid()&&cursor<snapshot.missing.length){
@@ -2233,7 +2283,7 @@ async function _initTournoiInner(token,valid){
     }
     await Promise.all(Array.from({length:Math.min(4,snapshot.missing.length)},countWorker));
     if(!valid())return;
-    warmVisibleSessions([...list.children].map(node=>node.dataset.fname));
+    warmVisibleSessions([...list.children].map(node=>node.dataset.fname),list);
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,false);
     writeTournoiCache(snapshot);
     void checkForUpdate();
@@ -4317,7 +4367,7 @@ async function loadDeleteList(){
       const downloadBtn = pbnFile
         ? `<button onclick="event.stopPropagation();downloadPbn('g${i}',this)" title="Télécharger le PBN" style="padding:8px 12px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1a2d;color:#60a5fa;font-size:16px;cursor:pointer;margin-left:8px;">⬇️</button>`
         : '';
-      html+=`<div id="dg${i}" data-signature="${escapeHtml(signature)}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)" onpointerenter="warmSessionJson(window._delMap?.['g${i}']?.fname)" onpointerdown="warmSessionJson(window._delMap?.['g${i}']?.fname)">
+      html+=`<div id="dg${i}" data-fname="${escapeHtml(fname||'')}" data-signature="${escapeHtml(signature)}" class="option-btn" style="justify-content:space-between;min-height:auto;cursor:pointer;${passe?'opacity:0.4;':''}" onclick="openGen2FromFile('g${i}',this)" onpointerenter="warmSessionJson(window._delMap?.['g${i}']?.fname)" onpointerdown="warmSessionJson(window._delMap?.['g${i}']?.fname)">
         <div style="min-width:0;flex:1;overflow-wrap:anywhere;">
           <div class="option-main">${escapeHtml(label)}</div>
           <div class="option-detail">${[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')}</div>
@@ -4331,7 +4381,7 @@ async function loadDeleteList(){
     });
     reconcileDeleteRows(list,html);
     window._delMap=nextMap;
-    warmVisibleSessions(Object.values(nextMap).map(g=>g.fname).filter(Boolean));
+    warmVisibleSessions(Object.values(nextMap).map(g=>g.fname).filter(Boolean),list);
   }catch(e){
     if(!valid())return;
     mvtListError(list,sub,'Actualisation impossible : '+e.message,loadDeleteList);
