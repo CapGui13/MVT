@@ -23,6 +23,10 @@
   .session-loading-status{display:none;color:var(--text2);font-size:13px;text-align:center;padding:1.75rem .5rem;overflow-wrap:anywhere;}
   .screen.session-loading > :not(.back-btn):not(.session-loading-status){display:none!important;}
   .screen.session-loading > .session-loading-status{display:block;}
+  /* Garder la liste visible pendant les lectures rapides ; fondu discret dès le clic. */
+  .screen.session-opening{animation:mvtSessionOpening 180ms ease-out both;}
+  @keyframes mvtSessionOpening{from{opacity:1}to{opacity:.80}}
+  @media(prefers-reduced-motion:reduce){.screen.session-opening{animation:none;}}
   #s-jeu{display:none;flex-direction:column}
   #s-jeu.active{display:flex;position:fixed;top:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;bottom:0;padding:1.5rem 1rem;overflow:hidden;overscroll-behavior:none;background:var(--bg);}
   .header{display:flex;align-items:center;gap:12px;margin-bottom:1.5rem}
@@ -1430,27 +1434,54 @@ function showScreen(to, from){
 
 // Un chargement ne peut plus réinjecter ses données après Retour ou changement de séance.
 let pendingSessionOpen=null;
+const SESSION_LOADING_THRESHOLD=450;
 function cancelSessionOpen(){
-  if(!pendingSessionOpen)return;
-  const screen=document.getElementById(pendingSessionOpen.screen);
+  const request=pendingSessionOpen;
+  if(!request)return;
+  pendingSessionOpen=null;
+  clearTimeout(request.timer);
+  document.getElementById(request.origin)?.classList.remove('session-opening');
+  const screen=document.getElementById(request.screen);
   screen?.classList.remove('session-loading');
   if(screen)screen.querySelector('.session-loading-status').textContent='';
-  pendingSessionOpen=null;
 }
 function beginSessionOpen(screenId,filename){
   cancelSessionOpen();
-  const screen=document.getElementById(screenId);
-  const request={screen:screenId,token:(localStorage.getItem('gh_token')||'').trim()};
+  const origin=appScreens.find(id=>document.getElementById(id)?.classList.contains('active'));
+  const request={origin,screen:screenId,token:(localStorage.getItem('gh_token')||'').trim(),shown:false,timer:null};
   pendingSessionOpen=request;
-  screen.querySelector('.session-loading-status').textContent='Chargement de '+storedSessionIdentity(filename).label+'…';
-  screen.classList.add('session-loading');
-  goTo(screenId);
+  document.getElementById(origin)?.classList.add('session-opening');
+  request.timer=setTimeout(()=>{
+    if(!sessionOpenIsCurrent(request))return;
+    const screen=document.getElementById(screenId);
+    screen.querySelector('.session-loading-status').textContent='Chargement de '+storedSessionIdentity(filename).label+'…';
+    screen.classList.add('session-loading');
+    document.getElementById(origin)?.classList.remove('session-opening');
+    request.shown=true;
+    goTo(screenId);
+  },SESSION_LOADING_THRESHOLD);
   return request;
 }
 function sessionOpenIsCurrent(request){
+  const visible=request.shown?request.screen:request.origin;
   return pendingSessionOpen===request&&hasValidGhToken()&&
     request.token===(localStorage.getItem('gh_token')||'').trim()&&
-    document.getElementById(request.screen).classList.contains('active');
+    !!document.getElementById(visible)?.classList.contains('active');
+}
+function completeSessionOpen(request){
+  if(!sessionOpenIsCurrent(request))return;
+  const {screen,shown}=request;
+  cancelSessionOpen();
+  if(!shown)goTo(screen);
+  else if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    document.getElementById(screen).animate?.([{opacity:.76},{opacity:1}],{duration:120,easing:'ease-out'});
+}
+function failSessionOpen(request){
+  if(!sessionOpenIsCurrent(request))return false;
+  const shown=request.shown;
+  cancelSessionOpen();
+  if(shown)goBack();
+  return true;
 }
 const screenScrollPos={};
 const appScreens=['s-public','s-tournoi','s-paires','s-tours','s-config','s-donnes','s-jeu','s-gen','s-delete','s-gen2','s-visu','s-liste-donnes'];
@@ -1479,7 +1510,7 @@ function syncHomeToAccess(){
 function goTo(to){
   // Sans token valide, l'utilisateur reste sur l'écran public d'information.
   if(refereeScreens.has(to) && !hasValidGhToken()){ syncHomeToAccess(); return; }
-  if(pendingSessionOpen&&pendingSessionOpen.screen!==to)cancelSessionOpen();
+  if(pendingSessionOpen&&(!pendingSessionOpen.shown||pendingSessionOpen.screen!==to))cancelSessionOpen();
   const screens=appScreens;
   const current=screens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current){
@@ -1491,8 +1522,8 @@ function goTo(to){
 }
 
 function goBack(){
-  if(!navHistory.length) return;
   cancelSessionOpen();
+  if(!navHistory.length) return;
   const current=appScreens.find(s=>document.getElementById(s).classList.contains('active'));
   if(current) document.getElementById(current).classList.remove('active');
   const prev=navHistory.pop();
@@ -2172,8 +2203,7 @@ async function chargerTournoi(source, fichier, silencieux=false){
     if(request&&!sessionOpenIsCurrent(request))return;
     donnesData={};
     if(!silencieux){
-      cancelSessionOpen();
-      goBack();
+      failSessionOpen(request);
       alert('Impossible de charger '+fichier+' : '+e.message);
       return;
     }
@@ -2183,7 +2213,7 @@ async function chargerTournoi(source, fichier, silencieux=false){
     const btn=document.getElementById('btn-charger-donnes');
     if(btn) btn.style.display='none';
     updateListeDonnesBtn();
-    cancelSessionOpen();
+    completeSessionOpen(request);
   }
 }
 
@@ -4313,11 +4343,9 @@ async function openGen2FromFile(id){
     document.getElementById('s-gen2').classList.add('compact-notes');
     buildTable();
     updateTokenIndicator();
-    cancelSessionOpen();
+    completeSessionOpen(request);
   }catch(e){
-    if(!sessionOpenIsCurrent(request))return;
-    cancelSessionOpen();
-    goBack();
+    if(!failSessionOpen(request))return;
     alert('Impossible de charger '+g.fname+' : '+e.message);
   }
 }
