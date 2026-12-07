@@ -219,30 +219,34 @@ assert.equal(nodes['mobile-note-ns-1'].value,'PC');
 assert.equal(model[1].noteNs,'PC');
 console.log('MVT mobile note editor: add, edit, delete and desktop sync passed.');
 
-// Focus selects the entire note, with one correction for the initial native tap.
+// Focus selects the whole note without automatic page scrolling.
 {
   const doc={activeElement:null};
   const source=html.slice(html.indexOf('const mobileNoteFirstTouch='),html.indexOf('function openMobileNote('));
-  const api=new Function('document','cancelMobileNoteScroll',source+'\nreturn {down:onMobileNotePointerDown,focus:onMobileNoteFocus,click:onMobileNoteClick};')(doc,()=>{});
-  let range=[],calls=0;
-  const input={value:'ancienne note',select(){calls++;},setSelectionRange(a,b){range=[a,b];}};
+  const api=new Function('document','cancelMobileNoteScroll',source+'\nreturn {down:onMobileNotePointerDown,mouse:onMobileNoteMouseDown,focus:onMobileNoteFocus,click:onMobileNoteClick};')(doc,()=>{});
+  let focusOptions=null,prevented=false;
+  const input={value:'ancienne note',selectionStart:2,selectionEnd:2,
+    focus(options){focusOptions=options;doc.activeElement=this;api.focus(this);},
+    setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b;}};
   api.down(input);
-  doc.activeElement=input;
-  api.focus(input);
-  assert.deepEqual(range,[0,input.value.length]);
-  range=[3,3];
+  api.mouse(input,{button:0,preventDefault(){prevented=true;}});
+  assert.ok(prevented,'No implicit scroll on the first click');
   api.click(input);
-  assert.deepEqual(range,[0,input.value.length],'Initial tap may override native focus selection');
+  assert.deepEqual(focusOptions,{preventScroll:true});
+  assert.deepEqual([input.selectionStart,input.selectionEnd],[0,input.value.length]);
   api.down(input);
-  range=[4,4];
+  prevented=false;
+  api.mouse(input,{button:0,preventDefault(){prevented=true;}});
+  assert.ok(!prevented,'A second tap can freely place the cursor');
+  input.setSelectionRange(4,4);
   api.click(input);
-  assert.deepEqual(range,[4,4],'Second tap allows cursor placement');
-  assert.equal(calls,2);
-  const second={...input,value:'EO'};
+  assert.deepEqual([input.selectionStart,input.selectionEnd],[4,4]);
+  const second={...input,value:'EO',selectionStart:1,selectionEnd:1};
   doc.activeElement=second;
   api.focus(second);
-  assert.deepEqual(range,[0,2],'Keyboard navigation also selects the next field');
-  console.log('MVT mobile notes: initial selection and subsequent cursor placement passed.');
+  assert.deepEqual([second.selectionStart,second.selectionEnd],[0,2]);
+  assert.match(html,/#s-gen2\.compact-notes table\{table-layout:fixed;\}/);
+  console.log('MVT mobile notes: non-scrolling first focus, selection and stable columns passed.');
 }
 
 // Shared press feedback: desktop and touch, nested controls, cancellation and keyboard.
