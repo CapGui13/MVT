@@ -4142,6 +4142,111 @@ function detectHandFeatures(hands) {
   };
 }
 
+// Affinage des notes de jeu : règles locales, indépendantes du numéro de donne.
+function refineHandNotes(hands, contracts, legacy, side) {
+  const compass=['N','E','S','W'], own=side==='NS'?['N','S']:['E','W'], opp=compass.filter(d=>!own.includes(d));
+  const rankNames={A:'As',K:'Roi',Q:'Dame',J:'Valet',T:'10'};
+  const fr={S:'P',H:'C',D:'K',C:'T'};
+  const rankOrder='AKQJT98765432';
+  const get=(d,s)=>hands[d]?.[s]||'';
+  const previous=d=>compass[(compass.indexOf(d)+3)%4], next=d=>compass[(compass.indexOf(d)+1)%4];
+  const toward=(s,r)=>`${fr[s]} vers ${rankNames[r]||r}`;
+  const from=(s,r)=>`Partir ${r==='A'?"de l'A":'du '+({K:'R',Q:'D',J:'V',T:'10'}[r]||r)}${fr[s]}`;
+  const notes=String(legacy||'').split(/\s*;\s*/).filter(Boolean);
+  const suitOf=n=>{
+    let m=n.match(/^[ARDV]+([PCKT])(?=\s|$)/i);
+    if(m)return m[1].toUpperCase();
+    m=n.match(/^petit vers [ARDVX0-9]+([PCKT])$/);
+    if(m)return m[1];
+    m=n.match(/^impasse (?:répétée )?à ([PCKT])/);
+    return m?m[1]:null;
+  };
+  const descriptive=n=>/^[ARDV]+[PCKT](?=\s|$)/i.test(n);
+  const shown=new Set(String(contracts||'').split(/\s*;\s*/).map(p=>p.match(/^[1-7]([PCKT])(?=$|[xX+\-=])/i)?.[1]?.toUpperCase()).filter(Boolean));
+  const splits=[], actions=new Map(), voidSuits=new Set(), excluded=new Set();
+  for(const s of ['S','H','D','C']){
+    const color=fr[s], cards=own.map(d=>get(d,s)).join('');
+    const lengths=opp.map(d=>get(d,s).length).sort((a,b)=>b-a);
+    const split=lengths.join('/');
+    if(shown.has(color)&&((cards.length===8&&['4/1','5/0'].includes(split))||(cards.length===9&&split==='4/0')||(cards.length===10&&split==='3/0'))){
+      splits.push(`${color} ${split}`);
+      if(lengths[1]===0)voidSuits.add(color);
+    }
+    const has=(...r)=>r.every(x=>cards.includes(x));
+    const missing=(...r)=>r.every(x=>!cards.includes(x));
+    // Roi sec sans promotion possible : les deux mains sont au plus troisièmes,
+    // A sans D/V, et D-V restent protégés ensemble dans la main longue.
+    if(has('A')&&missing('K','Q','J')&&own.every(d=>get(d,s).length<=3)&&
+       opp.some(d=>get(d,s)==='K')&&opp.some(d=>get(d,s).length>=4&&['Q','J'].every(x=>get(d,s).includes(x)))){
+      excluded.add(`R${color} sec`);
+    }
+    // AD109 groupés et 3-2 : le Valet second ne change pas le maniement naturel.
+    if(cards.length===8&&split==='3/2'&&missing('K','J')&&own.some(d=>['A','Q','T','9'].every(x=>get(d,s).includes(x)))&&
+       opp.some(d=>get(d,s).length===2&&get(d,s).includes('J')&&!get(d,s).includes('K'))){
+      excluded.add(`V${color} second`); excluded.add(`V${color} 2nd`);
+    }
+    for(const target of own){
+      const other=own.find(d=>d!==target), c=get(target,s), feed=get(other,s);
+      const before=get(previous(target),s), after=get(next(target),s);
+      if(!c.length||!feed.length)continue;
+      // Écraser le Valet sec derrière tout en impassant le Roi placé.
+      if(has('A','Q','T')&&missing('K','J')&&['A','Q','T'].every(x=>c.includes(x))&&
+         before.includes('K')&&after==='J'&&rankOrder.indexOf(feed.slice(-1))>rankOrder.indexOf('Q')){
+        actions.set(color,toward(s,'Q')); break;
+      }
+      // Tirer l'As pour écraser le Valet sec, puis impasser la Dame vers R-10.
+      if(has('A','K','T')&&missing('Q','J')&&c.includes('K')&&c.includes('T')&&feed.includes('A')&&
+         before.includes('Q')&&after==='J'&&feed.length>=2){
+        actions.set(color,from(s,'A'));break;
+      }
+      // Double impasse : une forçante équivalente au 10 évite une rentrée.
+      if(['A','Q','T'].every(x=>c.includes(x))&&missing('K','J')&&before.includes('K')&&before.includes('J')&&
+         feed.includes('9')&&feed.length>=2&&before.length>=3){
+        actions.set(color,from(s,'9'));break;
+      }
+      // Roi-Valet groupés, Dame devant et As derrière : jouer vers le Valet.
+      if(c.includes('K')&&c.includes('J')&&missing('A','Q')&&before.includes('Q')&&after.includes('A')&&
+         rankOrder.indexOf(feed.slice(-1))>rankOrder.indexOf('J')){
+        actions.set(color,toward(s,'J'));break;
+      }
+      // As-Valet groupés, Roi en face, avec le 10 dans la ligne : Dame manquante.
+      // Un mauvais partage avec chicane déjà signalé ne nécessite pas cette indication.
+      if(c.includes('A')&&c.includes('J')&&feed.includes('K')&&has('T')&&missing('Q')&&!voidSuits.has(color)){
+        if(before.includes('Q')&&before.length>=3&&feed.length>=2){
+          actions.set(color,toward(s,'J'));break;
+        }
+        // Dame derrière A-V-10 : partir du Valet vers le Roi.
+        if(after.includes('Q')&&after.length>=3&&c.includes('T')&&feed.length>=2){
+          actions.set(color,from(s,'J'));break;
+        }
+      }
+      // D-V dans la ligne, A/R/X adverses : impasse intermédiaire au 10.
+      // Choisir la plus petite carte de la séquence équivalente du côté visé.
+      if(has('Q','J','9','8')&&missing('A','K','T')&&c.includes('Q')&&c.includes('9')&&c.includes('8')&&
+         feed.includes('J')&&before.includes('T')&&before.includes('K')&&after.includes('A')&&
+         rankOrder.indexOf(feed.slice(-1))>rankOrder.indexOf('8')){
+        let rank='8';
+        for(const candidate of rankOrder.slice(rankOrder.indexOf('8')+1)){
+          if(!c.includes(candidate))break;
+          rank=candidate;
+        }
+        actions.set(color,toward(s,rank));break;
+      }
+    }
+  }
+  const retained=[];
+  for(const n of notes){
+    const color=suitOf(n);
+    if([...excluded].some(x=>n===x||n.startsWith(x+' en ')))continue;
+    if(color&&actions.has(color))continue;
+    if(color&&voidSuits.has(color)&&descriptive(n))continue;
+    // Harmonisation des anciennes consignes, sans changer le maniement.
+    const m=n.match(/^petit vers ([ARDVX]|10|[2-9])([PCKT])$/);
+    retained.push(m?`${m[2]} vers ${{A:'As',R:'Roi',D:'Dame',V:'Valet',X:'10'}[m[1]]||m[1]}`:n);
+  }
+  return [...new Set([...splits,...retained,...actions.values()])].join(' ; ');
+}
+
 function parsePBN(text) {
   const result={};
   const boardRegex=/\[Board\s+"(\d+)"\]([\s\S]*?)(?=\[Board\s+"|$)/g;
@@ -4184,8 +4289,8 @@ function parsePBN(text) {
     result[num]={ns,eo,noteNs:'',noteEo:''};
     if(ns || eo){
       const features=detectHandFeatures(hands);
-      if(ns && features.noteNs) result[num].noteNs=features.noteNs;
-      if(eo && features.noteEo) result[num].noteEo=features.noteEo;
+      if(ns) result[num].noteNs=refineHandNotes(hands,ns,features.noteNs,'NS');
+      if(eo) result[num].noteEo=refineHandNotes(hands,eo,features.noteEo,'EW');
     }
   }
   return {data:result,count:Object.keys(result).length};
