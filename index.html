@@ -4250,6 +4250,20 @@ function refineHandNotes(hands, contracts, legacy, side) {
          feed.includes('9')&&feed.length>=2&&before.length>=3){
         actions.set(color,from(s,'9'));break;
       }
+      // R-V séparés et courts, A-D devant le Roi : jouer petit vers le Roi.
+      // Les deux doubletons et l'absence du 10 limitent le gain d'honneurs.
+      if(missing('A','Q','T')&&c.length===2&&feed.length===2&&
+         c.includes('K')&&feed.includes('J')&&before.includes('A')&&before.includes('Q')){
+        actions.set(color,toward(s,'K'));break;
+      }
+      // A-D au moins troisièmes, 10 au moins quatrième en face :
+      // Roi second placé, Valet chez l'autre adversaire. L'impasse au Roi
+      // amorce l'affranchissement de la couleur et du 10.
+      if(missing('K','J')&&c.length>=3&&c.includes('A')&&c.includes('Q')&&
+         !c.includes('T')&&feed.length>=4&&feed.includes('T')&&
+         before.length===2&&before.includes('K')&&after.includes('J')){
+        actions.set(color,toward(s,'Q'));break;
+      }
       // Roi-Valet groupés, Dame devant et As derrière : jouer vers le Valet.
       if(c.includes('K')&&c.includes('J')&&missing('A','Q')&&before.includes('Q')&&after.includes('A')&&
          rankOrder.indexOf(feed.slice(-1))>rankOrder.indexOf('J')){
