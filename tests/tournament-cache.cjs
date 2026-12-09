@@ -15,7 +15,7 @@ function node(){
 }
 const document={hidden:false,getElementById:id=>id==='s-tournoi'?home:id==='tournoi-list'?list:sub,createElement:node,addEventListener(){}};
 const context=vm.createContext({document,window:{matchMedia:()=>({matches:reduced})},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
- hasValidGhToken:()=>authorized,applyTournoiTokenUI(){},getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
+ deleteListGeneration:0,invalidateSessionPbn(){},invalidateSessionDifficulty(){},hasValidGhToken:()=>authorized,applyTournoiTokenUI(){},getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
  loadState:()=>null,checkForUpdate(){},markGhTokenBad(){authorized=false;storage.delete('bridge_tournoi_list');list.children.length=0;},
  fetch:async()=>deferred?await deferred:{ok:true,json:async()=>files},ghReadJsonFile:async (fname,ref,onVersion)=>{reads.push(fname);onVersion?.(files.find(f=>f.name===fname)?.sha||null);return {'1':{},'2':{},date:'x'};},getToken:()=>storage.get('gh_token')||'',setInterval(){},chargerTournoi(){}});
 vm.runInContext(html.slice(html.indexOf('function validSessionDate('),html.indexOf('function publicationBase(')),context);
@@ -42,6 +42,25 @@ const a=file('donnes2027-01-01.json','a'),b=file('donnes2027-01-02.json','b'),c=
  const pending=context.initTournoi();assert.equal(list.children.length,2,'cache drawn before network completes');
  release({ok:true,json:async()=>files});await pending;deferred=null;
  reduced=true;files=[a,b,c];await context.initTournoi();assert.equal(list.children[2].animations.length,0);
+ // Deletion while a stale refresh is pending: immediate DOM/cache pruning,
+ // a delayed pre-delete response is discarded and a stale new response filtered.
+ deferred=new Promise(r=>release=r);
+ const beforeDelete=context.initTournoi();
+ context.noteDeletedSessionFiles([b]);
+ assert.equal(context.deleteListGeneration,1);
+ assert.equal(list.children.some(n=>n.dataset.fname===b.name),false);
+ assert.equal(JSON.parse(storage.get('bridge_tournoi_list')).blobs[b.name],undefined);
+ release({ok:true,json:async()=>files});await beforeDelete;deferred=null;
+ assert.equal(list.children.some(n=>n.dataset.fname===b.name),false);
+ await context.initTournoi();
+ assert.equal(list.children.some(n=>n.dataset.fname===b.name),false,'stale response cannot restore deleted SHA');
+ assert.equal(JSON.parse(storage.get('bridge_tournoi_list')).blobs[b.name],undefined);
+ files=[a,{...b,sha:'b-reimport'},c];await context.initTournoi();
+ assert.equal(list.children.some(n=>n.dataset.fname===b.name),true,'new SHA can be reimported immediately');
+ // A partial delete of PBN alone must not remove the remaining JSON tournament.
+ context.noteDeletedSessionFiles([file(a.name.replace('.json','.pbn'),'pbn-a')]);
+ assert.equal(list.children.some(n=>n.dataset.fname===a.name),true);
+ assert.equal(context.filterDeletedSessionFiles([file(a.name.replace('.json','.pbn'),'pbn-a'),a]).length,1);
  // A late response cannot restore data after access is removed.
  deferred=new Promise(r=>release=r);const old=context.initTournoi();
  authorized=false;context.clearSessionJsonCache();storage.delete('gh_token');storage.delete('bridge_tournoi_list');list.children.length=0;context.cancelTournoiRefresh();
