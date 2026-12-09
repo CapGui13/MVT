@@ -4235,6 +4235,19 @@ function refineHandNotes(hands, contracts, legacy, side) {
       const other=own.find(d=>d!==target), c=get(target,s), feed=get(other,s);
       const before=get(previous(target),s), after=get(next(target),s);
       if(!c.length||!feed.length)continue;
+      // Huit cartes, R-D dans la ligne, As second devant l'honneur visé.
+      // Si l'As laisse passer, le deuxième tour doit pouvoir être joué
+      // petit des deux mains, sans sacrifier le deuxième honneur.
+      // Aucune exigence sur la position du Valet adverse ni sur le 10.
+      // Avec R-D-V dans la ligne, le jeu en tête suffit déjà (3/2 adverse).
+      if(cards.length===8 && has('K','Q') && missing('A') && !has('J') &&
+         before.length===2 && before.includes('A') &&
+         (c.includes('K') || c.includes('Q')) &&
+         c.replace(/[KQ]/g,'').length>=1 &&
+         feed.replace(/[KQ]/g,'').length>=2){
+        const rank=c.includes('Q')?'Q':'K';
+        actions.set(color,toward(s,rank)+' puis petit des 2 mains');break;
+      }
       // Écraser le Valet sec derrière tout en impassant le Roi placé.
       if(has('A','Q','T')&&missing('K','J')&&['A','Q','T'].every(x=>c.includes(x))&&
          before.includes('K')&&after==='J'&&rankOrder.indexOf(feed.slice(-1))>rankOrder.indexOf('Q')){
