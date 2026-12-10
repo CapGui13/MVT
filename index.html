@@ -3748,20 +3748,24 @@ function handFeatLenWord(n) {
 
 // Test de maniement à cartes ouvertes, avec rentrées extérieures disponibles
 // dans les deux mains : toutes les levées de longueur sans en perdre une.
-function handFeatCanRunSuit(hands, suit, declDirs) {
+function handFeatCanRunSuit(hands, suit, declDirs, allowedLosses=0, cashFirst=[]) {
   const dirs=['N','E','S','W'], ranks='23456789TJQKA';
   const own=dirs.map(d=>declDirs.includes(d));
   const initial=dirs.map(d=>[...((hands[d] && hands[d][suit])||'')].reduce((m,r)=>m|(1<<ranks.indexOf(r)),0));
   const memo=new Map();
-  function run(masks) {
+  function run(masks, losses, round) {
     if(!masks.some((m,i)=>own[i]&&m))return true;
-    const key=masks.join(',');
+    const key=masks.join(',')+':'+losses+':'+Math.min(round,cashFirst.length);
     if(memo.has(key))return memo.get(key);
     function trick(turn, n, high, winner) {
-      if(n===4)return own[winner]&&run(masks);
+      if(n===4){
+        const left=losses-(own[winner]?0:1);
+        return left>=0&&run(masks,left,round+1);
+      }
       const next=(turn+1)%4, mask=masks[turn];
+      const forced=n===0&&round<cashFirst.length ? 1<<ranks.indexOf(cashFirst[round].rank) : 0;
       if(!mask)return trick(next,n+1,high,winner);
-      for(let bits=mask;bits;bits&=bits-1){
+      for(let bits=forced?mask&forced:mask;bits;bits&=bits-1){
         const bit=bits&-bits;
         masks[turn]=mask^bit;
         const ok=trick(next,n+1,Math.max(high,bit),bit>high?turn:winner);
@@ -3770,11 +3774,13 @@ function handFeatCanRunSuit(hands, suit, declDirs) {
       }
       return !own[turn];
     }
-    const ok=own.some((isOwn,i)=>isOwn&&masks[i]&&trick(i,0,0,-1));
+    const ok=round<cashFirst.length
+      ? trick(dirs.indexOf(cashFirst[round].dir),0,0,-1)
+      : own.some((isOwn,i)=>isOwn&&masks[i]&&trick(i,0,0,-1));
     memo.set(key,ok);
     return ok;
   }
-  return run(initial);
+  return run(initial,allowedLosses,0);
 }
 
 // Renvoie, pour chaque camp ayant un contrat par :
@@ -4102,6 +4108,29 @@ function detectHandFeatures(hands) {
           if(length>=4 && Math.max(target.length,feed.length)>=length &&
              /[AKQ]/.test(target) && feed.length && handFeatCanRunSuit(hands,suit,declDirs)){
             const txt=`V${suitFr} ${handFeatLenWord(length)} en ${HAND_FEAT_DIR_FR[holder]}`;
+            if(!seen.has(txt)){seen.add(txt);jackFinesse.push(txt);}
+          }
+        }
+      }
+
+      // R-D-10 groupés sans l'As : Valet long placé, impasse nécessaire
+      // pour ne perdre qu'une levée. Comparer à l'encaissement en tête
+      // de R-D afin de ne pas signaler les positions sans gain réel.
+      if(hasK && hasQ && !hasA && !hasJ && declCards.includes('T')) {
+        const owner=declDirs.find(d=>['K','Q','T'].every(rank=>((hands[d] && hands[d][suit])||'').includes(rank)));
+        if(owner) {
+          const dirs=['N','E','S','W'], holder=dirs[(dirs.indexOf(owner)+3)%4];
+          const other=dirs[(dirs.indexOf(owner)+1)%4];
+          const target=(hands[owner] && hands[owner][suit])||'';
+          const feeder=declDirs.find(d=>d!==owner);
+          const feed=(hands[feeder] && hands[feeder][suit])||'';
+          const hc=(hands[holder] && hands[holder][suit])||'';
+          const ac=(hands[other] && hands[other][suit])||'';
+          if(target.length>=3 && feed.length>=2 && hc.length>=3 && hc.includes('J') &&
+             !hc.includes('A') && ac.includes('A') &&
+             handFeatCanRunSuit(hands,suit,declDirs,1) &&
+             !handFeatCanRunSuit(hands,suit,declDirs,1,[{dir:owner,rank:'K'},{dir:owner,rank:'Q'}])){
+            const txt=`V${suitFr} en ${HAND_FEAT_DIR_FR[holder]}`;
             if(!seen.has(txt)){seen.add(txt);jackFinesse.push(txt);}
           }
         }
