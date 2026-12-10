@@ -3746,6 +3746,37 @@ function handFeatLenWord(n) {
   return n+'e';
 }
 
+// Test de maniement à cartes ouvertes, avec rentrées extérieures disponibles
+// dans les deux mains : toutes les levées de longueur sans en perdre une.
+function handFeatCanRunSuit(hands, suit, declDirs) {
+  const dirs=['N','E','S','W'], ranks='23456789TJQKA';
+  const own=dirs.map(d=>declDirs.includes(d));
+  const initial=dirs.map(d=>[...((hands[d] && hands[d][suit])||'')].reduce((m,r)=>m|(1<<ranks.indexOf(r)),0));
+  const memo=new Map();
+  function run(masks) {
+    if(!masks.some((m,i)=>own[i]&&m))return true;
+    const key=masks.join(',');
+    if(memo.has(key))return memo.get(key);
+    function trick(turn, n, high, winner) {
+      if(n===4)return own[winner]&&run(masks);
+      const next=(turn+1)%4, mask=masks[turn];
+      if(!mask)return trick(next,n+1,high,winner);
+      for(let bits=mask;bits;bits&=bits-1){
+        const bit=bits&-bits;
+        masks[turn]=mask^bit;
+        const ok=trick(next,n+1,Math.max(high,bit),bit>high?turn:winner);
+        masks[turn]=mask;
+        if(ok===own[turn])return ok;
+      }
+      return !own[turn];
+    }
+    const ok=own.some((isOwn,i)=>isOwn&&masks[i]&&trick(i,0,0,-1));
+    memo.set(key,ok);
+    return ok;
+  }
+  return run(initial);
+}
+
 // Renvoie, pour chaque camp ayant un contrat par :
 //  1) les honneurs courts (As/Roi secs, Dame sèche/2nde) détectés CHEZ L'ADVERSAIRE
 //  2) si le déclarant possède AD/ADV dans une couleur sans le Roi : la position du Roi adverse
@@ -4052,6 +4083,26 @@ function detectHandFeatures(hands) {
           if(fc.length>=1 && hc.length>=3 && hc.includes('Q')){
             const txt=`petit vers V${suitFr}`;
             if(!seen.has(txt)){seen.add(txt);smallToIntermediate.push(txt);}
+          }
+        }
+      }
+
+      // Valet quatrième ou plus face à A-R-D : encaisser les trois gros
+      // honneurs en tête affranchit le Valet. Ne le signaler que si la
+      // couleur peut être encaissée intégralement par un autre maniement.
+      if(hasA && hasK && hasQ && !hasJ) {
+        const holder=oppDirs.find(d=>((hands[d] && hands[d][suit])||'').includes('J'));
+        if(holder) {
+          const length=hands[holder][suit].length;
+          const dirs=['N','E','S','W'];
+          const behind=dirs[(dirs.indexOf(holder)+1)%4];
+          const target=(hands[behind] && hands[behind][suit])||'';
+          const feeder=declDirs.find(d=>d!==behind);
+          const feed=(hands[feeder] && hands[feeder][suit])||'';
+          if(length>=4 && Math.max(target.length,feed.length)>=length &&
+             /[AKQ]/.test(target) && feed.length && handFeatCanRunSuit(hands,suit,declDirs)){
+            const txt=`V${suitFr} ${handFeatLenWord(length)} en ${HAND_FEAT_DIR_FR[holder]}`;
+            if(!seen.has(txt)){seen.add(txt);jackFinesse.push(txt);}
           }
         }
       }
