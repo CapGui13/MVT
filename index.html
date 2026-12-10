@@ -1444,8 +1444,59 @@ function warmVisibleSessions(names,list=null){
 function sessionExpectedSha(fname){
   return loadedSessionRevision?.fname===fname&&loadedSessionRevision.token===getToken()?loadedSessionRevision.sha:null;
 }
-function recordSessionRevision(fname,sha){
-  loadedSessionRevision={fname,sha,token:getToken()};
+function recordSessionRevision(fname,sha,data=null){
+  loadedSessionRevision={fname,sha,token:getToken(),base:data===null?null:JSON.parse(JSON.stringify(data))};
+}
+
+// Fusion à trois versions des champs éditables. Une valeur vide est une
+// modification à part entière, et une modification concurrente du même
+// champ n'est jamais écrasée sans choix explicite.
+function mergeSessionDraft(base,local,remote,resolve){
+  if(!base||!local||!remote)throw new Error('Version initiale indisponible : fusion impossible.');
+  const competition=base.competition===true;
+  if((local.competition===true)!==competition||(remote.competition===true)!==competition)
+    throw new Error('Format de séance modifié : fusion automatique impossible. Brouillon conservé.');
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  let conflicts=0;
+  function choose(board,field,b,l,r){
+    if(same(l,r)||same(r,b))return l;
+    if(same(l,b))return r;
+    conflicts++;
+    const answer=resolve({board,field,base:b,local:l,remote:r});
+    if(answer==='local')return l;
+    if(answer==='remote')return r;
+    throw new Error('Fusion annulée : modifications locales conservées.');
+  }
+  const merged={...remote};
+  const date=choose(null,'date',base.date||'',local.date||'',remote.date||'');
+  if(date)merged.date=date;else delete merged.date;
+  const fields=['ns','eo',...noteFields(competition)];
+  const keys=new Set([...Object.keys(base),...Object.keys(local),...Object.keys(remote)]);
+  const numbers=[...keys].filter(k=>/^\d+$/.test(k)).sort((a,b)=>Number(a)-Number(b));
+  const value=(row,field)=>field==='ns'||field==='eo'?String(row?.[field]??''):boardNoteValue(row||{},field);
+  for(const n of numbers){
+    const row={...(remote[n]||{})};
+    for(const field of fields)row[field]=choose(n,field,value(base[n],field),value(local[n],field),value(remote[n],field));
+    if(!competition)delete row.note;
+    const useful=fields.some(f=>row[f])||Object.keys(row).some(k=>!fields.includes(k));
+    if(useful||local[n]||remote[n])merged[n]=row;else delete merged[n];
+  }
+  return {data:merged,conflicts};
+}
+
+function resolveSessionConflict(c){
+  const show=v=>v===''?'(vide)':String(v);
+  for(;;){
+    const reply=window.prompt(
+      'Modification simultanée — '+(c.board?'donne '+c.board+' / '+c.field:c.field)+
+      '\n\nÀ l’ouverture : '+show(c.base)+'\nTa version : '+show(c.local)+
+      '\nVersion GitHub : '+show(c.remote)+
+      '\n\nL = garder ta version ; G = garder GitHub ; Annuler = ne rien publier.','');
+    if(reply===null)return null;
+    const answer=reply.trim().toUpperCase();
+    if(answer==='L')return 'local';
+    if(answer==='G')return 'remote';
+  }
 }
 
 
@@ -1717,7 +1768,7 @@ async function saveListeDonneChip(num, field, val, el){
     try{localStorage.removeItem('bridge_tournoi_list');}catch(e){}
     if(isCurrent()){
       donnesData=draft;
-      recordSessionRevision(fname,result.sha||null);
+      recordSessionRevision(fname,result.sha||null,sorted);
       if(field==='ns'||field==='eo')staleSessionDifficulty(fname);
       if(document.getElementById('s-liste-donnes').classList.contains('active'))renderListeDonnes();
       toast('✓ Modification enregistrée');
@@ -2572,7 +2623,7 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
     if(!hasValidGhToken())return;
     donnesData=data;
     window._donnesFichier=fichier;
-    recordSessionRevision(fichier,sha);
+    recordSessionRevision(fichier,sha,data);
     // Une seule lecture du PBN, partagée avec le visualiseur.
     void prefetchSessionPbn(fichier);
     if(!silencieux){
@@ -4481,7 +4532,7 @@ async function ghUpload(fname, fileContent, isBinary=false, expectedSha=null){
     if(check.ok){ const data=await check.json(); sha=data.sha; }
     else if(check.status===401){ markGhTokenBad(); return {ok:false,msg:'Token GitHub invalide'}; }
     else if(check.status!==404)return {ok:false,msg:'GitHub : erreur '+check.status};
-    if(expectedSha&&sha!==expectedSha)return {ok:false,msg:'Séance modifiée depuis son ouverture. Rouvre-la avant de publier.'};
+    if(expectedSha&&sha!==expectedSha)return {ok:false,conflict:true,msg:'Séance modifiée depuis son ouverture. Rouvre-la avant de publier.'};
   }catch(e){
     return {ok:false,msg:'Connexion GitHub impossible'};
   }
@@ -4508,7 +4559,7 @@ async function ghUpload(fname, fileContent, isBinary=false, expectedSha=null){
     }
     if(res.status===401){ markGhTokenBad(); return {ok:false,msg:'Token GitHub invalide'}; }
     const err = await res.json().catch(()=>({}));
-    return {ok:false, msg:err.message||`Erreur ${res.status}`};
+    return {ok:false, conflict:res.status===409, msg:err.message||`Erreur ${res.status}`};
   }catch(e){
     return {ok:false,msg:'Connexion GitHub interrompue'};
   }
@@ -4548,6 +4599,27 @@ async function ghVerifyFiles(fnames){
   return {ok:false,msg:bad?.msg||'Vérification GitHub échouée'};
 }
 
+function editorPublicationData(){
+  const data={};
+  if(gameDate)data.date=gameDate;
+  if(editorCompetition)data.competition=true;
+  Object.keys(donnes).filter(k=>/^\d+$/.test(k)).map(Number).sort((a,b)=>a-b).forEach(k=>{data[k]=donnes[k];});
+  return data;
+}
+
+function applyPublishedEditorData(data){
+  const next={};
+  for(const k of Object.keys(data)){
+    const n=Number(k),entry=data[k];
+    if(!/^\d+$/.test(k)||n<1||n>MAX_SESSION_BOARDS||!entry)continue;
+    if(editorCompetition||n>36||entry.ns||entry.eo||hasBoardNote(entry))
+      next[n]=editorCompetition?competitionRow(entry):{ns:entry.ns||'',eo:entry.eo||'',noteNs:entry.noteNs||entry.note||'',noteEo:entry.noteEo||''};
+  }
+  donnes=next;
+  sessionBoardCount=sessionBoardLimit(data);
+  buildTable();
+}
+
 async function publish(){
   if(pendingSessionOpen?.screen==='s-gen2'){toast('Chargement de la séance en cours…');return;}
   if(publishRunning){ toast('Publication déjà en cours…'); return; }
@@ -4577,18 +4649,35 @@ async function publish(){
       return;
     }
 
-    const sorted={};
-    if(gameDate) sorted['date']=gameDate;
-    if(editorCompetition)sorted.competition=true;
-    Object.keys(donnes).map(Number).sort((a,b)=>a-b).forEach(k=>{ sorted[k]=donnes[k]; });
+    const snapshot=JSON.stringify(editorPublicationData());
+    const editorRef=donnes, revision=loadedSessionRevision, token=getToken();
+    const editorUnchanged=()=>donnes===editorRef&&loadedSessionRevision===revision&&getToken()===token&&
+      JSON.stringify(editorPublicationData())===snapshot;
+    let sorted=JSON.parse(snapshot);
     const dateStr=gameDate||`${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}-${String(new Date().getDate()).padStart(2,'0')}`;
     const jsonFname = publicationBase(sessionBase,sessionSourceDate,gameDate,dateStr)+'.json';
     const pbnFname = jsonFname.replace(/\.json$/i,'.pbn');
-    const jsonStr = JSON.stringify(sorted,null,2);
     const hasLocalPbn = !!(pbnFile && pbnBytes && pbnBytes.length);
-    const expectedJsonSha=sessionExpectedSha(jsonFname);
+    let expectedJsonSha=sessionExpectedSha(jsonFname);
+    let mergedRemote=false;
 
     toast('⏳ Publication en cours…');
+    if(expectedJsonSha){
+      let currentSha=null;
+      const remote=await ghReadJsonFile(jsonFname,'main',sha=>currentSha=sha);
+      if(!editorUnchanged())throw new Error('Brouillon modifié pendant la lecture. Réessaie de publier.');
+      if(currentSha!==expectedJsonSha){
+        if(!currentSha)throw new Error('Version GitHub inconnue. Brouillon conservé.');
+        // Un remplacement de PBN peut changer les cartes elles-mêmes :
+        // ne pas fusionner automatiquement des notes sur des donnes différentes.
+        if(hasLocalPbn)throw new Error('Séance et PBN potentiellement modifiés en parallèle. Brouillon conservé : vérifier les fichiers avant publication.');
+        sorted=mergeSessionDraft(revision.base,sorted,remote,resolveSessionConflict).data;
+        expectedJsonSha=currentSha;
+        mergedRemote=true;
+      }
+    }
+    const jsonStr=JSON.stringify(sorted,null,2);
+    if(!editorUnchanged())throw new Error('Brouillon modifié pendant la fusion. Réessaie de publier.');
 
     // Quand un PBN est disponible, l'envoyer AVANT le JSON. Ainsi une panne sur
     // l'upload PBN ne peut plus laisser derrière elle un nouveau JSON orphelin.
@@ -4596,7 +4685,7 @@ async function publish(){
       if(expectedJsonSha){
         let currentSha=null;
         await ghReadFileBytes(jsonFname,'main',sha=>currentSha=sha);
-        if(currentSha!==expectedJsonSha){toast('✕ Séance modifiée depuis son ouverture. Rouvre-la avant de publier.','error');return;}
+        if(currentSha!==expectedJsonSha){toast('✕ Séance modifiée pendant la publication. Brouillon conservé.','error');return;}
       }
       if(publishButton)publishButton.textContent='Envoi du PBN…';
       const pbnResult = await ghUpload(pbnFname, pbnBytes, true);
@@ -4606,11 +4695,16 @@ async function publish(){
     if(publishButton)publishButton.textContent='Envoi du JSON…';
     const jsonResult = await ghUpload(jsonFname, jsonStr,false,expectedJsonSha);
     if(!jsonResult.ok){
-      toast(hasLocalPbn ? `✓ PBN publié, ✕ JSON : ${jsonResult.msg}` : `✕ JSON : ${jsonResult.msg}`);
+      const msg=jsonResult.conflict?'Nouvelle modification concurrente. Brouillon conservé : clique de nouveau sur Publier.':jsonResult.msg;
+      toast(hasLocalPbn ? `✓ PBN publié, ✕ JSON : ${msg}` : `✕ JSON : ${msg}`);
       return;
     }
 
-    recordSessionRevision(jsonFname,jsonResult.sha||null);
+    const currentDraft=editorUnchanged();
+    if(currentDraft){
+      if(mergedRemote)applyPublishedEditorData(sorted);
+      recordSessionRevision(jsonFname,jsonResult.sha||null,sorted);
+    }
     staleSessionDifficulty(jsonFname);
     const expected = hasLocalPbn ? [jsonFname,pbnFname] : [jsonFname];
     if(publishButton)publishButton.textContent='Vérification…';
@@ -4621,6 +4715,8 @@ async function publish(){
     }
 
     if(hasLocalPbn){invalidateSessionPbn(pbnFname);invalidateSessionDifficulty(pbnFname);toast(`✓ ${jsonFname} + ${pbnFname} publiés et vérifiés`);}
+    else if(!currentDraft)toast('✓ Version envoyée publiée. Les modifications plus récentes restent à publier.');
+    else if(mergedRemote)toast('✓ Séance fusionnée et publiée : modifications locales et distantes conservées.');
     else toast(`✓ ${jsonFname} publié et vérifié sur ${GH_OWNER}/${GH_REPO}`);
 
     try{ localStorage.removeItem('bridge_tournoi_list'); }catch(e){}
@@ -5233,7 +5329,7 @@ async function openGen2FromFile(id,trigger=null){
     resetLocalPbn();
     // Le PBN correspondant partage le même nom de base que le JSON (donnesYYYY-MM-DD.pbn)
     window._donnesFichier=g.fname;
-    recordSessionRevision(g.fname,sha);
+    recordSessionRevision(g.fname,sha,data);
     void prefetchSessionPbn(g.fname);
     sessionBoardCount = sessionBoardLimit(data);
     Object.keys(data).forEach(k=>{
