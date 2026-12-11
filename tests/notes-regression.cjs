@@ -418,3 +418,20 @@ console.log('MVT competition player: single seat filtering passed.');
   assert.ok(html.includes("document.getElementById('field-table').style.display=isHowell?'none':'';"));
   console.log('MVT Howell competition: starting table not required.');
 }
+
+// J73: only show allocations for an exact current session target, never a stale PBN label.
+{
+ const source=fs.readFileSync('mvt-levees-j63.js','utf8');
+ const start=source.indexOf(' function selectSessionPositions('),end=source.indexOf(' function install()',start);
+ assert.ok(start>=0&&end>start);
+ const select=new Function(source.slice(start,end)+'\nreturn selectSessionPositions;')();
+ const positions=[{key:'a',declarer:'N',denom:'H',target:10,labels:['4H=']},{key:'b',declarer:'S',denom:'H',target:10,labels:['4H=']},{key:'c',declarer:'W',denom:'D',target:9,labels:['3D=']}];
+ const current=[{side:'NS',contract:'4C',seat:'N',trump:1,target:10},{side:'NS',contract:'4C',seat:'S',trump:1,target:10},{side:'EO',contract:'3K',seat:'W',trump:2,target:9},{side:'NS',contract:'4C+1',seat:'N',trump:1,target:11},{side:'NS',contract:'3SA',seat:null,trump:-1,target:9}];
+ const result=select(positions,current);
+ assert.deepEqual(result.positions.map(p=>[p.key,p.labels]),[['a',['4C']],['b',['4C']],['c',['3K']]]);
+ assert.deepEqual(result.missing,['NS 4C+1 (N)','NS 3SA']);
+ assert.deepEqual(select(positions,[]),{positions:[],missing:[]});
+ assert.deepEqual(select(positions,[current[3]]),{positions:[],missing:['NS 4C+1 (N)']});
+ assert.deepEqual(positions[0].labels,['4H='],'Do not mutate validated source positions');
+ console.log('Current session allocations: exact seat, denomination, target, French labels and unavailable cases passed.');
+}
