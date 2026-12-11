@@ -1,0 +1,216 @@
+/* J33: exact lookup; never mix camps from different witnesses. No DDS execution in JS. */
+(function(root){
+ 'use strict';
+ const seats='NESW', suits='SHDC', ranks='23456789TJQKA', camps=['NS','EO'];
+ const sum=a=>a.reduce((x,y)=>x+y,0);
+ function parsePBN(deal){
+  const m=String(deal).trim().toUpperCase().match(/^([NESW]):\s*(.+)$/);if(!m)throw Error('PBN invalide');
+  const parts=m[2].trim().split(/\s+/);if(parts.length!==4)throw Error('Quatre mains requises');const h=[];
+  let used=[0,0,0,0];
+  parts.forEach((v,i)=>{const a=v.split('.');if(a.length!==4)throw Error('Quatre couleurs requises');let count=0;
+   h[(seats.indexOf(m[1])+i)%4]=a.map((s,k)=>{let mask=0;for(const c of s){const r=ranks.indexOf(c);if(r<0)throw Error('Rang invalide');const b=1<<r;if(used[k]&b)throw Error('Carte dupliquée');used[k]|=b;mask|=b;count++;}return mask;});if(count!==13)throw Error('Main incomplète');});
+  if(used.some(v=>v!==8191))throw Error('Jeu incomplet');return h;
+ }
+ function key(deal,declarer,denom,target){const d=seats.indexOf(String(declarer).toUpperCase()),t=String(denom).toUpperCase();const strain=t==='NT'||t==='SA'?-1:suits.indexOf(t);if(d<0||String(declarer).length!==1||(!['NT','SA'].includes(t)&&(!suits.includes(t)||t.length!==1))||!Number.isInteger(target)||target<0||target>13)throw Error('Contrat ou cible invalide');return parsePBN(deal).flat().join(',')+'|'+d+'|'+strain+'|'+target;}
+ function validate(row){if(row.schema!=='mvt-j33-position/1'||row.key!==key(row.deal,row.declarer,row.denom,row.target)||!Array.isArray(row.profiles)||!row.profiles.length||row.reference!==0)throw Error('Position incohérente');
+ const t=suits.indexOf(row.denom),d=seats.indexOf(row.declarer),seen=new Set();
+ for(const p of row.profiles){let all=[];for(const c of camps){const x=p.camps[c],v=x.tricks;for(const z of [v,x.withoutRuff,x.ruffOfSuit])if(!Array.isArray(z)||z.length!==4||z.some(n=>!Number.isInteger(n)||n<0||n>13))throw Error('Vecteur invalide');if(v.some((n,i)=>n!==x.withoutRuff[i]+(i===t?sum(x.ruffOfSuit):0))||sum(v)!==x.total||x.total!==(c===camps[d%2]?row.target:13-row.target)||x.kinds.some((a,i)=>sum(a)!==v[i]))throw Error('Total incohérent');all.push(...v);}const sig=all.join(',');if(seen.has(sig))throw Error('Profil dupliqué');seen.add(sig);if(p.witness.length!==52)throw Error('Témoin incomplet');}return row;
+ }
+ function index(payload){if(payload.schema!=='mvt-j33-corpus/1')throw Error('Schéma inconnu');const map=new Map();for(const row of payload.rows){validate(row);if(map.has(row.key))throw Error('Identité dupliquée');map.set(row.key,row);}return {size:map.size,lookup:(deal,d,t,n)=>map.get(key(deal,d,t,n))||null};}
+ const api={parsePBN,key,validate,index};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MVTJ33=api;
+})(typeof globalThis!=='undefined'?globalThis:this);
+/* J34 read-only display adapter. A legal witness is not a single-dummy strategy. */
+(function(root){'use strict';
+ const api=typeof module!=='undefined'&&module.exports?require('./mvt-profiles.js'):root.MVTJ33;
+ const seats='NESW',suits='SHDC',ranks='23456789TJQKA',camps=['NS','EO'];const sum=a=>a.reduce((x,y)=>x+y,0);
+ const norm=deal=>String(deal).replace(/(?<=[.:\s])-(?=[.\s]|$)/g,'');
+ const fail=s=>{throw Error(s);};
+ function candidates(row,compat){
+  const deal=norm(row?.Deal),dd=row?._difficultyDD||{};api.parsePBN(deal);
+  const raw=compat.fromRow(row).par;
+  if(typeof raw!=='string'||!raw.trim())return {positions:[],reason:'PAR indisponible'};
+  if(/^(PASS(?:ED OUT)?|0)$/i.test(raw.trim()))return {positions:[],reason:'Passe général'};
+  if(![...seats].every(d=>[...suits,'NT'].every(t=>Number.isInteger(dd[d+':'+t])&&dd[d+':'+t]>=0&&dd[d+':'+t]<=13)))return {positions:[],reason:'Table DDS incomplète'};
+  let out=new Map();
+  for(const label of raw.toUpperCase().split(';')){
+   const m=label.match(/^\s*(NS|EW|[NESW])\s+([1-7])(NT|N|[SHDC])(XX|X)?(=|[+-]\d+)?\s*$/);
+   if(!m)return {positions:[],reason:'PAR non interprétable'};
+   const [,side,level,str,dbl='',diff='=']=m,t=str==='N'?'NT':str,n=6+Number(level)+(diff==='='?0:Number(diff));
+   if(n<0||n>13)return {positions:[],reason:'Cible invalide'};
+   const eligible=[...side].filter(d=>dd[d+':'+t]===n);
+   if(!eligible.length)return {positions:[],reason:'Cible PAR non concordante avec DDS'};
+   for(const d of eligible){const k=api.key(deal,d,t,n);const old=out.get(k);if(old){old.labels.push(level+t+dbl+diff);continue;}out.set(k,{key:k,deal,declarer:d,denom:t,target:n,labels:[level+t+dbl+diff]});}
+  }return {positions:[...out.values()],reason:null};
+ }
+ function replay(row,witness){
+  const h=api.parsePBN(norm(row.deal)),d=seats.indexOf(row.declarer),t=suits.indexOf(row.denom),out=Object.fromEntries(camps.map(c=>[c,{tricks:[0,0,0,0],withoutRuff:[0,0,0,0],ruffOfSuit:[0,0,0,0],total:0}]));
+  if(!Array.isArray(witness)||witness.length!==52)fail('Témoin incomplet');let leader=(d+1)%4;
+  for(let i=0;i<52;i+=4){let cards=[],led=-1,w=null,best=-1;for(let j=0;j<4;j++){
+   const card=witness[i+j];if(typeof card!=='string'||!/^([SHDC])([2-9TJQKA])$/.test(card))fail('Carte invalide');const p=(leader+j)%4,s=suits.indexOf(card[0]),r=ranks.indexOf(card[1]),m=1<<r;
+   if(!(h[p][s]&m)||(j&&s!==led&&h[p][led]))fail('Témoin illégal : carte ou obligation de fournir');if(!j)led=s;h[p][s]^=m;const v=(s===t?2:s===led?1:0)*13+r;if(v>best){best=v;w={p,s};}
+  }leader=w.p;const a=out[camps[w.p%2]];a.tricks[w.s]++;a.total++;if(w.s===led)a.withoutRuff[w.s]++;else a.ruffOfSuit[led]++;
+  }if(out[camps[d%2]].total!==row.target)fail('Témoin incompatible avec la cible');return out;
+ }
+ function validate(row){api.validate(row);if(![...seats].includes(row.declarer)||![...suits,'NT'].includes(row.denom))fail('Siège/dénomination non canonique');
+  for(const p of row.profiles){const actual=replay(row,p.witness);for(const c of camps){const a=p.camps[c],b=actual[c];for(const k of ['tricks','withoutRuff','ruffOfSuit','total'])if(JSON.stringify(a[k])!==JSON.stringify(b[k]))fail('Répartition différente du témoin');if(!Array.isArray(a.kinds)||a.kinds.length!==4||a.kinds.some((z,i)=>!Array.isArray(z)||z.length!==5||z.some(n=>!Number.isInteger(n)||n<0)||sum(z)!==a.tricks[i]||z[4]!==((row.denom===suits[i])?sum(a.ruffOfSuit):0)))fail('Mécanismes incohérents');}}
+  return row;
+ }
+ function index(payload){if(payload?.schema!=='mvt-j33-corpus/1'||!Array.isArray(payload.rows)||payload.rows.length>2000)fail('Corpus invalide');const map=new Map();for(const r of payload.rows){validate(r);if(map.has(r.key))fail('Position dupliquée');map.set(r.key,r);}return Object.freeze({size:map.size,get:k=>map.get(k)||null});}
+ const result={candidates,replay,validate,index,norm};if(typeof module!=='undefined'&&module.exports)module.exports=result;else root.MVTJ34=result;
+})(globalThis);
+(function(host){'use strict';
+const seats='NESW',denoms=['S','H','D','C','NT'];
+function score(level,denom, dbl,tricks,vul){const diff=tricks-level-6,m=dbl==='XX'?4:dbl==='X'?2:1;if(diff<0){const n=-diff;if(m===1)return -n*(vul?100:50);const p=vul?200+(n-1)*300:n===1?100:n===2?300:500+(n-3)*300;return -p*(m===4?2:1);}
+ const rate=['C','D'].includes(denom)?20:30,base=(level*rate+(denom==='NT'?10:0))*m;
+ return base+(base>=100?(vul?500:300):50)+(level===6?(vul?750:500):level===7?(vul?1500:1000):0)+(m===1?diff*rate:diff*(vul?200:100)*(m/2)+(m===4?100:50));}
+function fromRow(row){
+ if(typeof row?.ParContract==='string'&&row.ParContract.trim())return {par:row.ParContract,source:'ParContract'};
+ const dd=row?._difficultyDD,raw=row?.OptimumScore,v=({none:'None',love:'None',ns:'NS',ew:'EW',all:'All',both:'All'})[String(row?.Vulnerable).toLowerCase()];
+ const none={par:null,source:null};if(!dd||!v||typeof raw!=='string'||!seats.split('').every(s=>denoms.every(d=>Number.isInteger(dd[s+':'+d])&&dd[s+':'+d]>=0&&dd[s+':'+d]<=13)))return none;
+ const m=raw.trim().toUpperCase().match(/^([^;]+);\s*([+-]?\d+)$/);if(!m)return none;const signed=Number(m[2]);if(!Number.isSafeInteger(signed))return none;const parts=[];
+ for(const c of m[1].split(',')){
+ const p=c.trim().match(/^(NS|EW|[NESW])\s+([1-7])(NT|N|[CDHS])(XX|X)?$/);if(!p)return none;
+ const [,decl,l,str,dbl='']=p,level=+l,denom=str==='N'?'NT':str,side='NS'.includes(decl[0])?'NS':'EW',vul=v==='All'||v===side;
+ const matches=[...decl].filter(s=>score(level,denom,dbl,dd[s+':'+denom],vul)*(side==='NS'?1:-1)===signed);
+ if(!matches.length)return none;const diff=dd[matches[0]+':'+denom]-6-level;if(matches.some(s=>dd[s+':'+denom]-6-level!==diff))return none;
+ const r=diff===0?'=':diff>0?'+'+diff:String(diff);parts.push(decl+' '+level+denom+dbl+r);
+ }
+ return parts.length?{par:parts.join('; '),source:'OptimumScore+DDS'}:none;
+}
+const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'MVTJ41ParCompat'))throw Error('MVTJ41ParCompat existe déjà');host.MVTJ41ParCompat=api;}
+})(globalThis);
+
+/* J41 — published private session only, exact PBN Git blob. No effect on D10/D90. */
+(function(root){'use strict';
+ const api=typeof module==='object'&&module.exports?require('../../engine/levees-worker/j37/mvt-j34.js'):root.MVTJ34;
+ const camps=['NS','EO'],suits=['♠','♥','♦','♣'],denoms={S:'♠',H:'♥',D:'♦',C:'♣',NT:'SA'};
+ function validate(body,sha,deals){
+  if(!/^[a-f0-9]{40}$/.test(sha)||body?.schema!=='mvt-levees-j41/1'||body.pbnGitBlob!==sha||!/^[a-f0-9]{64}$/.test(body.pbnSHA256)||!/^[a-f0-9]{64}$/.test(body.calculationVersion)||body.boardCount!==deals.length||!Array.isArray(body.boards)||body.boards.length!==deals.length)throw Error('Rapport périmé ou incomplet');
+  const index=api.index(body.corpus),keys=new Set(),numbers=new Set();
+  for(let i=0;i<deals.length;i++){
+   const d=deals[i],board=body.boards[i],number=String(d.Board);if(numbers.has(number)||String(board.board)!==number)throw Error('Donnes différentes');numbers.add(number);
+   const cs=api.candidates(d,root.MVTJ41ParCompat);if(cs.reason&&cs.reason!=='Passe général')throw Error('PAR non vérifiable');
+   const want=cs.positions.map(p=>p.key).sort(),got=Array.isArray(board.keys)?[...board.keys].sort():[];
+   if(JSON.stringify(want)!==JSON.stringify(got))throw Error('Positions PAR différentes');
+   for(const k of want){const r=index.get(k);if(!r||r.guarantees!==null)throw Error('Position absente ou garantie non autorisée');keys.add(k);}
+  }
+  if(keys.size!==index.size)throw Error('Positions étrangères au PBN');return index;
+ }
+ // J43: bounded authenticated raw Contents API, including files over 1 MiB.
+ async function readRaw(ctx,{fetcher,context,token,stillCurrent,signal,maxBytes=8*1024*1024,timeoutMs=15000}){
+  if(!/^[a-f0-9]{40}$/.test(ctx.sha)||!Number.isSafeInteger(maxBytes)||maxBytes<1)throw Error('Rapport invalide');
+  const {owner,repo}=context();const credential=token();
+  if(typeof owner!=='string'||typeof repo!=='string'||owner.toLowerCase()!=='capgui13'||repo!=='MVT-Private'||!/^[a-zA-Z0-9_.-]+$/.test(owner)||!/^[a-zA-Z0-9_.-]+$/.test(repo)||!credential||!stillCurrent()||signal?.aborted)throw Error('Accès annulé');
+  const controller=new AbortController(),abort=()=>controller.abort(),timer=setTimeout(abort,timeoutMs);
+  signal?.addEventListener('abort',abort,{once:true});let reader;
+  const valid=()=>!controller.signal.aborted&&stillCurrent()&&token()===credential&&context().owner===owner&&context().repo===repo;
+  try{
+   const url=`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/levees-j62/${ctx.sha}.json?ref=main`;
+   const res=await fetcher(url,{headers:{Authorization:`token ${credential}`,Accept:'application/vnd.github.raw+json'},signal:controller.signal,cache:'no-store',redirect:'error'});
+   if(!valid()||!res.ok)throw Error('Rapport indisponible');
+   const length=res.headers.get('content-length');if(length!==null&&Number(length)>maxBytes)throw Error('Rapport trop volumineux');
+   if(!res.body?.getReader)throw Error('Lecture bornée indisponible');
+   reader=res.body.getReader();const decoder=new TextDecoder('utf-8',{fatal:true});let size=0,parts=[];
+   while(true){const {done,value}=await reader.read();if(!valid())throw Error('Lecture annulée');if(done)break;size+=value.byteLength;if(size>maxBytes)throw Error('Rapport trop volumineux');parts.push(decoder.decode(value,{stream:true}));}
+   parts.push(decoder.decode());return JSON.parse(parts.join(''));
+  }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);controller.abort();if(reader){try{await reader.cancel();}catch(_){}}}
+ }
+ function controller({snapshot,load,draw,verify=validate}){
+  let current=null,serial=0,request=null;
+  function cancel(){request?.abort();request=null;}
+  function update(){const ctx=snapshot();if(!ctx){serial++;cancel();current=null;draw(null,null,'unavailable');return;}
+   if(current&&current.scope===ctx.scope&&current.sha===ctx.sha&&current.deals===ctx.deals){draw(ctx,current.index,current.state);return;}
+   cancel();const n=++serial,ac=new AbortController();request=ac;current={scope:ctx.scope,sha:ctx.sha,deals:ctx.deals,index:null,state:'loading'};draw(ctx,null,'loading');
+   const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&live.scope===ctx.scope&&live.sha===ctx.sha&&live.deals===ctx.deals?live:null;};
+   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;current.index=verify(data,ctx.sha,ctx.deals);current.state='ready';draw(live,current.index,'ready');}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');}).finally(()=>{if(request===ac)request=null;});
+  }
+  return {update,refresh(){current=null;update();}};
+ }
+ function install(){
+  if(!api||!root.MVTJ62||root.MVTLeveesJ63Installed)return;
+  const old=root.visuRender;if(typeof old!=='function')return;
+  const node=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
+  function snapshot(){try{
+   const scope=difficultyScope(),fname=root._donnesFichier,gh=getGhContext();if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||!document.getElementById('s-visu')?.classList.contains('active'))return null;
+   const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
+   if(!meta||meta.token!==getToken()||_visuCache[key]!==visuDeals||! /^[a-f0-9]{40}$/.test(meta.sha)||known&&known!==meta.sha)return null;
+   return {scope,sha:meta.sha,deals:visuDeals,deal:visuDeals[visuIdx]};
+  }catch(_){return null;}}
+  async function load(ctx,signal,stillCurrent){return readRaw(ctx,{fetcher:root.fetch.bind(root),context:getGhContext,token:getToken,stillCurrent,signal});}
+  let chosen=null,profile=null,lead=null,mode='reference',last=null,controlsOpen=false;
+  function draw(ctx,index,state){
+   const host=document.getElementById('visu-content');if(!host)return;host.querySelector('#mvt-levees-j63')?.remove();if(!ctx||!ctx.deal)return;
+   const panel=node('section');panel.id='mvt-levees-j63';panel.style.cssText='box-sizing:border-box;min-width:0;max-width:100%;padding:8px 10px;margin:8px 0 0;border:1px solid var(--border,#777);border-radius:var(--r,10px);color:inherit;background:var(--bg2,transparent);';const heading=node('strong','Levées par couleur');panel.append(heading);
+   if(state!=='ready'){panel.append(node('p',state==='loading'?'Chargement…':'Calcul indisponible pour cette version du PBN.'));if(state!=='loading'){const retry=node('button','Réessayer');retry.type='button';retry.onclick=()=>c.refresh();panel.append(retry);}host.append(panel);return;}
+   const cs=api.candidates(ctx.deal,root.MVTJ41ParCompat);if(!cs.positions.length){panel.append(node('p',cs.reason||'Aucune position PAR.'));host.append(panel);return;}
+   const sig=ctx.sha+'|'+cs.positions.map(p=>p.key).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
+   const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant au PAR');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option',p.declarer+' · '+p.labels.join(' / ')+' · '+p.target+' levées');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{controlsOpen=true;chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
+   const r=index.get(chosen);if(!r)return;
+   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs et entames ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});controls.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small',position.declarer+' · '+position.labels.join(' / ')+' · '+position.target+' levées');contextLabel.style.cssText='display:block;color:var(--text2,inherit);margin:2px 0;font-size:11px;';panel.append(contextLabel);
+   const modePick=node('select');modePick.setAttribute('aria-label','Mode de sélection');modePick.style.cssText='width:100%;margin:6px 0;';
+   for(const [id,label] of [['reference','Référence (défaut)'],['selected','Sélection J62 — expérimentale']]){const o=node('option',label);o.value=id;modePick.append(o);}modePick.value=mode;modePick.onchange=()=>{controlsOpen=controls.open;mode=modePick.value;profile=null;lead=null;draw(ctx,index,state);};controls.append(modePick);
+   const sel=node('select');sel.setAttribute('aria-label','Répartition observée');sel.style.cssText='width:100%;margin:6px 0;';const defaultOption=node('option','Plan du mode choisi');defaultOption.value='';sel.append(defaultOption);for(let i=0;i<r.profiles.length;i++){const o=node('option','Répartition '+(i+1));o.value=String(i);sel.append(o);}sel.value=profile===null?'':String(profile);sel.onchange=()=>{controlsOpen=controls.open;profile=sel.value===''?null:+sel.value;lead=null;draw(ctx,index,state);};controls.append(sel);
+   const lp=node('select');lp.setAttribute('aria-label','Entame optimale DDS');lp.style.cssText='width:100%;margin:6px 0;';const any=node('option','Toutes les entames documentées');any.value='';lp.append(any);for(const card of r.j62.optimalOpeningCards){const o=node('option',({K:'R',Q:'D',J:'V',T:'10'}[card[1]]||card[1])+suits['SHDC'.indexOf(card[0])]);o.value=card;lp.append(o);}lp.value=lead||'';lp.onchange=()=>{controlsOpen=controls.open;lead=lp.value||null;draw(ctx,index,state);};controls.append(lp);
+   const advice=root.MVTJ62.openingAdvice(r);let warning=null;if(advice.text){warning=node('div',advice.text);warning.className='mvt-opening-advice';warning.style.cssText='margin-top:5px;font-size:12px;font-weight:650;line-height:1.35;overflow-wrap:anywhere;color:var(--eo,#b91c1c);';warning.title='À double-mort, pour préserver les levées du PAR. Indépendant de la répartition sélectionnée.';warning.setAttribute('aria-label',advice.text+' — pour préserver les levées du PAR à double-mort');}if(advice.bad.length){const fine=node('small','Entames préservant le PAR (double-mort) : '+advice.good.length+'/13.');fine.style.display='block';controls.append(fine);}
+   const result=root.MVTJ62.choose(r,{mode,lead,profile});if(result.status!=='observed'){panel.append(node('p','Aucun témoin observé pour cette répartition et cette entame.'));if(warning)panel.append(warning);panel.append(controls);host.append(panel);return;}
+   // J68: represent each winning trick exactly once, by winning suit outside ruffs,
+   // and by the suit led for winning ruffs. Both vectors come from the SAME witness.
+   const p={camps:result.camps},table=node('table');table.setAttribute('aria-label','Levées hors coupe et coupes gagnantes par couleur');table.style.cssText='width:100%;table-layout:fixed;text-align:center;border-collapse:collapse;font-variant-numeric:tabular-nums;';
+   const style=node('style');style.textContent='#mvt-levees-j63 .mvt-ruff{color:#2563b8;font-weight:700} @media(prefers-color-scheme:dark){#mvt-levees-j63 .mvt-ruff{color:#8ab4ff}} #mvt-levees-j63 .mvt-compact th,#mvt-levees-j63 .mvt-compact td{padding:5px 1px;white-space:nowrap}';panel.append(style);
+   const head=node('tr');for(const [i,s] of ['Camp',...suits,'Total'].entries()){const th=node('th',s);th.scope='col';if(i===2||i===3)th.style.color='#d64545';head.append(th);}table.className='mvt-compact';table.append(head);
+   for(const c of camps){const a=p.camps[c],tr=node('tr'),label=node('th',c);label.scope='row';tr.append(label);
+    for(let i=0;i<4;i++){const natural=a.withoutRuff[i],ruff=a.ruffOfSuit[i],td=node('td');td.append(node('span',String(natural)));if(ruff){const plus=node('span','+'+ruff);plus.className='mvt-ruff';td.append(plus);}td.setAttribute('aria-label',natural+' levée(s) hors coupe'+(ruff?' et '+ruff+' coupe(s) gagnante(s) à '+suits[i]:''));tr.append(td);}
+    const total=node('td',String(a.total));total.style.fontWeight='700';tr.append(total);table.append(tr);
+   }
+   const legend=node('small');legend.append(node('span','+n'),document.createTextNode(' : coupes gagnantes dans la couleur demandée, déjà incluses dans le total.'));legend.firstChild.className='mvt-ruff';
+   legend.style.cssText='display:block;font-size:11px;color:var(--text2,inherit);';panel.append(table,legend);if(warning)panel.append(warning);if(mode!=='reference'||profile!==null||lead!==null){const active=node('small','Plan '+(profile!==null?'observé '+(profile+1):mode==='selected'?'J62 — expérimental':'de référence')+(lead?' · entame '+lead:''));active.style.cssText='display:block;font-size:11px;';panel.append(active);}controls.append(node('p','Couverture : '+result.openingCoverage+'/'+result.optimalOpenings+' entames optimales documentées.'));panel.append(controls);
+   const details=controls;details.append(node('small','Une ligne optimale DDS observée, non une répartition obligatoire. Les levées hors coupe ne sont pas toutes garanties.'));
+   const rangeTable=node('table');rangeTable.style.cssText=table.style.cssText;rangeTable.setAttribute('aria-label','Fourchettes observées');const rh=node('tr');for(const s of ['Camp',...suits]){const th=node('th',s);th.scope='col';rh.append(th);}rangeTable.append(rh);
+   for(const c of camps){const tr=node('tr');tr.append(node('td',c));for(let i=0;i<4;i++){const vals=r.profiles.map(q=>q.camps[c].tricks[i]),lo=Math.min(...vals),hi=Math.max(...vals);tr.append(node('td',lo===hi?String(lo):lo+'–'+hi));}rangeTable.append(tr);}
+   details.append(node('p','Fourchettes par couleur gagnante (coupes comptées à l’atout)'),rangeTable,node('small','Les bornes ne sont ni des garanties ni des quotas indépendants : choisir une répartition complète dans la liste.'));
+   host.append(panel);
+  }
+  const c=controller({snapshot,load,draw,verify:root.MVTJ62.validate});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();
+  const screen=document.getElementById('s-visu');if(screen)new MutationObserver(()=>{if(!screen.classList.contains('active'))c.update();}).observe(screen,{attributes:true,attributeFilter:['class']});
+  root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key===null)c.update();});
+ }
+ const exports={validate,controller,install,readRaw};if(typeof module==='object'&&module.exports)module.exports=exports;else{root.MVTLeveesJ41=exports;}
+})(globalThis);
+/* J62 recipe reader, separate from the existing MVT panel. No DDS claims. */
+(function(root){'use strict';
+ const node=typeof module==='object'&&module.exports,base=node?require('./adapter'):root.MVTLeveesJ41,bridge=node?require('../../engine/levees-worker/j37/mvt-j34.js'):root.MVTJ34,profiles=node?require('../../engine/levees-worker/j37/mvt-profiles.js'):root.MVTJ33;
+ const modes=['reference','selected'],camps=['NS','EO'],card=x=>typeof x==='string'&&/^[SHDC][2-9TJQKA]$/.test(x),hex=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x),eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);const need=(x,msg)=>{if(!x)throw Error(msg);};
+ function validate(body,sha,deals){
+  const idx=base.validate(body,sha,deals),meta=body.j62;need(meta?.schema==='mvt-j62-evidence/1'&&meta.selectionVersion==='43a99e52a39ff54afd2a18a517ba33ca3da2f114a51178087b22f5c29616fff9'&&['archive','fresh'].includes(meta.origin),'J62 metadata');
+  const stats={positions:idx.size,profiles:0,witnesses:0,tricks:0,changes:0};
+  for(const row of body.corpus.rows){const e=row.j62;need(e?.schema===meta.schema&&e.origin===meta.origin&&Number.isInteger(e.originalCount)&&e.originalCount>=1&&e.originalCount<=row.profiles.length,'J62 row');
+   const opt=e.optimalOpeningCards;need(Array.isArray(opt)&&opt.length&&opt.every(card)&&new Set(opt).size===opt.length,'Invalid openings');const h=profiles.parsePBN(row.deal),leadHand=h[('NESW'.indexOf(row.declarer)+1)%4];need(opt.every(c=>leadHand['SHDC'.indexOf(c[0])]&(1<<'23456789TJQKA'.indexOf(c[1]))),'Invalid lead ownership');
+   need(Object.keys(e.modes).length===2&&modes.every(m=>Number.isInteger(e.modes[m])&&e.modes[m]>=0&&e.modes[m]<row.profiles.length),'Invalid mode');need(Array.isArray(e.profiles)&&e.profiles.length===row.profiles.length,'Incomplete profiles');
+   const seen=new Set(),hashes=new Set(),covered=new Set();for(const [i,p] of e.profiles.entries()){need(p.index===i&&Array.isArray(p.witnesses)&&p.witnesses.length,'Invalid profile');stats.profiles++;
+    for(const w of p.witnesses){const sig=w.cards?.join(' ');need(Array.isArray(w.cards)&&w.cards.length===52&&hex(w.sha256)&&!hashes.has(w.sha256)&&!seen.has(sig)&&opt.includes(w.cards[0]),'Invalid witness');seen.add(sig);hashes.add(w.sha256);covered.add(w.cards[0]);const a=bridge.replay(row,w.cards);for(const c of camps)need(eq(a[c].tricks,row.profiles[i].camps[c].tricks)&&eq(a[c].ruffOfSuit,w.ruffedSuits?.[c]),'Witness allocation mismatch');stats.witnesses++;}
+   }
+   if(e.modes.selected!==e.modes.reference){stats.changes++;need(new Set(e.profiles[e.modes.selected].witnesses.map(w=>w.cards[0])).size===opt.length,'Changed choice lacks coverage');}
+   if(e.origin==='fresh'){need(covered.size===opt.length&&e.modes.reference===0&&e.steps?.candidate===e.modes.selected&&['j52','j55','candidate'].every(k=>Number.isInteger(e.steps[k])&&e.steps[k]>=0&&e.steps[k]<row.profiles.length),'Invalid fresh selection');}
+   else need(hex(meta.archiveSHA256)&&e.archiveSHA256===meta.archiveSHA256&&['advisory','experiment'].every(k=>Number.isInteger(e.archivedModes?.[k])&&e.archivedModes[k]>=0&&e.archivedModes[k]<row.profiles.length),'Invalid archive metadata');
+  }
+  stats.tricks=13*stats.witnesses;for(const k of Object.keys(stats))need(stats[k]===meta.stats?.[k],'Statistics mismatch');return idx;
+ }
+ function choose(row,{mode='reference',lead=null,profile=null}={}){need(modes.includes(mode)&&(lead===null||card(lead)),'Invalid request');const e=row.j62;if(!e)return {status:'unavailable'};const i=profile??e.modes[mode];need(Number.isInteger(i)&&i>=0&&i<row.profiles.length,'Invalid profile');const ws=e.profiles[i].witnesses,w=ws.find(w=>lead===null||w.cards[0]===lead);if(!w)return {status:'unavailable',reason:'No observed witness for requested opening'};return {status:'observed',origin:e.origin,mode,index:i,camps:bridge.replay(row,w.cards),cards:w.cards,openingCoverage:new Set(ws.map(x=>x.cards[0])).size,optimalOpenings:e.optimalOpeningCards.length,scope:'Observed double-dummy line; experimental selection, no guaranteed quota'};}
+ // J70: root DDS opening classification. Group a suit only if EVERY legal card of that suit is in the set.
+ function openingAdvice(row){
+  const h=profiles.parsePBN(row.deal),seat=('NESW'.indexOf(row.declarer)+1)%4,hand=h[seat],ss='SHDC',rr='23456789TJQKA',sy=['♠','♥','♦','♣'],fr={K:'R',Q:'D',J:'V',T:'10'};
+  const legal=Array.from(ss).flatMap((s,i)=>Array.from(rr).reverse().filter(r=>hand[i]&(1<<rr.indexOf(r))).map(r=>s+r));
+  const opt=row.j62.optimalOpeningCards;need(legal.length===13&&opt.length>0&&new Set(opt).size===opt.length&&opt.every(c=>legal.includes(c)),'Invalid opening classification');
+  const good=legal.filter(c=>opt.includes(c)),bad=legal.filter(c=>!opt.includes(c));
+  const format=c=> (fr[c[1]]||c[1])+sy[ss.indexOf(c[0])];
+  const group=list=>Array.from(ss).flatMap((s,i)=>{const all=legal.filter(c=>c[0]===s),sub=list.filter(c=>c[0]===s);return !sub.length?[]:sub.length===all.length&&sub.length>1?[sy[i]]:sub.map(format);});
+  let kind='all',text='';if(bad.length){const oneSuit=new Set(good.map(c=>c[0])).size===1;
+   if(good.length===1){kind='card';text='Entame impérative : '+format(good[0]);}
+   else if(oneSuit){kind='suit';text='Entame impérative : '+group(good).join(' ou ');}
+   else {kind='mixed';const yes=group(good).join(' ou '),no=group(bad).join(', ');text=no.length<=yes.length?'Éviter l’entame : '+no:'Entames possibles : '+yes;}
+  }
+  return {kind,text,legal,good,bad,seat:'NESW'[seat]};
+ }
+ const api={validate,choose,modes,openingAdvice};if(node)module.exports=api;else root.MVTJ62=api;
+})(globalThis);
+globalThis.MVTLeveesJ41.install();
