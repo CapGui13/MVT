@@ -419,14 +419,23 @@ console.log('MVT competition player: single seat filtering passed.');
   console.log('MVT Howell competition: starting table not required.');
 }
 
-// J74: keep the original DDS PAR allocation independent from custom session PAR ratings.
+// J75: selected announced contract and independent exact double-dummy target.
 {
  const source=fs.readFileSync('mvt-levees-j63.js','utf8');
- const start=source.indexOf('  function draw(ctx,index,state)'),end=source.indexOf('  const c=controller(',start);
+ const start=source.indexOf(' function referenceDeals('),end=source.indexOf(' function validateReference(',start);
  assert.ok(start>=0&&end>start);
- const draw=source.slice(start,end);
- assert.ok(draw.includes('api.candidates(ctx.deal,root.MVTJ41ParCompat)'));
- assert.ok(!draw.includes('visuSessionRow(')&&!draw.includes('MVTPar63.candidates('),'D10 must not use custom PAR');
+ const check=new Function(source.slice(start,end)+'\nreturn referenceDeals;')();
+ const sha='a'.repeat(40),jsonSha='b'.repeat(40),deals=[{Board:'1',ParContract:'EW 5D-2',_difficultyDD:{'N:S':11,'S:S':10}}],rows={1:{ns:'4P ; 3SA',eo:'5Kx-2'}};
+ const ref={side:'NS',label:'4P',level:4,denom:'S',target:11,seats:['N'],par:'NS 4S+1'};
+ const body={schema:'mvt-j75-reference/1',pbnBlob:sha,jsonBlob:jsonSha,references:[{board:'1',ns:rows[1].ns,eo:rows[1].eo,reference:ref}]};
+ const result=check(body,sha,deals,{rows,jsonSha});
+ assert.equal(result.synthetic[0].ParContract,'NS 4S+1');
+ assert.equal(result.map.get('1').reference.label,'4P');
+ assert.equal(deals[0].ParContract,'EW 5D-2','Do not change original DDS/PBN');
+ assert.throws(()=>check(body,sha,deals,{rows:{1:{ns:'3SA',eo:'5Kx-2'}},jsonSha}),/Contrats de séance différents/);
+ assert.throws(()=>check(body,sha,deals,{rows,jsonSha:'c'.repeat(40)}),/périmé/);
+ assert.throws(()=>check({...body,references:[{...body.references[0],reference:{...ref,label:'5P'}}]},sha,deals,{rows,jsonSha}),/non annoncé/);
+ assert.throws(()=>check({...body,references:[{...body.references[0],reference:{...ref,target:10}}]},sha,deals,{rows,jsonSha}),/DDS incohérente/);
  assert.ok(html.includes('MVTPar63.mount(document.getElementById(\'visu-content\'),visuDeals[visuIdx],par63Cache,visuSessionRow(visuDeals[visuIdx])'),'D90 must use custom session PAR');
- console.log('Separate references: DDS PAR for allocations; current session PAR for difficulty passed.');
+ console.log('J75: announced-only reference, DDS maximum, immutable input, revision and D90 separation passed.');
 }

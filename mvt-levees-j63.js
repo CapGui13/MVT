@@ -96,16 +96,42 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   }
   if(keys.size!==index.size)throw Error('Positions étrangères au PBN');return index;
  }
+ // J75 — a report is valid only for the current announced contracts and both immutable blobs.
+ function referenceDeals(body,sha,deals,ctx){
+  if(body?.schema!=='mvt-j75-reference/1'||body.pbnBlob!==sha||body.jsonBlob!==ctx.jsonSha||!Array.isArray(body.references)||body.references.length!==deals.length)throw Error('Rapport de référence périmé');
+  const map=new Map(),fr={P:'S',C:'H',K:'D',T:'C',SA:'NT'};
+  const synthetic=deals.map((d,i)=>{
+   const m=body.references[i],board=String(d.Board),row=ctx.rows?.[Number(board)]||{};
+   if(!m||m.board!==board||map.has(board)||m.ns!==String(row.ns||'')||m.eo!==String(row.eo||''))throw Error('Contrats de séance différents');
+   const r=m.reference;map.set(board,m);
+   if(r===null)return {...d,ParContract:'PASS'};
+   const parsed=typeof r?.label==='string'&&r.label.match(/^([1-7])(SA|P|C|K|T)(XX|X)?(=|[+-]\d+)?$/i);
+   if(!parsed||!['NS','EW'].includes(r.side)||!String(row[r.side==='NS'?'ns':'eo']||'').split(';').map(x=>x.trim()).includes(r.label))throw Error('Contrat non annoncé');
+   const [,lv,str,dbl='']=parsed,denom=fr[str.toUpperCase()];
+   const dd=d._difficultyDD||{},targets=[...r.side].map(s=>dd[s+':'+denom]);
+   if(targets.some(n=>!Number.isInteger(n)||n<0||n>13))throw Error('Table DDS invalide');
+   const target=Math.max(...targets),seats=[...r.side].filter(s=>dd[s+':'+denom]===target);
+   const diff=target-6-Number(lv),par=r.side+' '+lv+denom+dbl.toUpperCase()+(diff===0?'=':diff>0?'+'+diff:diff);
+   if(r.denom!==denom||r.level!==Number(lv)||r.target!==target||r.par!==par||JSON.stringify(r.seats)!==JSON.stringify(seats))throw Error('Référence DDS incohérente');
+   return {...d,ParContract:par};
+  });
+  return {synthetic,map};
+ }
+ function validateReference(body,sha,deals,ctx){
+  const {synthetic,map}=referenceDeals(body,sha,deals,ctx);
+  const index=root.MVTJ62.validate(body.report,body.report?.pbnGitBlob,synthetic);
+  return Object.freeze({get:k=>index.get(k),reference:board=>map.get(String(board))});
+ }
  // J43: bounded authenticated raw Contents API, including files over 1 MiB.
  async function readRaw(ctx,{fetcher,context,token,stillCurrent,signal,maxBytes=8*1024*1024,timeoutMs=15000}){
-  if(!/^[a-f0-9]{40}$/.test(ctx.sha)||!Number.isSafeInteger(maxBytes)||maxBytes<1)throw Error('Rapport invalide');
+  if(!/^[a-f0-9]{40}$/.test(ctx.sha)||! /^[a-f0-9]{40}$/.test(ctx.jsonSha)||!Number.isSafeInteger(maxBytes)||maxBytes<1)throw Error('Rapport invalide');
   const {owner,repo}=context();const credential=token();
   if(typeof owner!=='string'||typeof repo!=='string'||owner.toLowerCase()!=='capgui13'||repo!=='MVT-Private'||!/^[a-zA-Z0-9_.-]+$/.test(owner)||!/^[a-zA-Z0-9_.-]+$/.test(repo)||!credential||!stillCurrent()||signal?.aborted)throw Error('Accès annulé');
   const controller=new AbortController(),abort=()=>controller.abort(),timer=setTimeout(abort,timeoutMs);
   signal?.addEventListener('abort',abort,{once:true});let reader;
   const valid=()=>!controller.signal.aborted&&stillCurrent()&&token()===credential&&context().owner===owner&&context().repo===repo;
   try{
-   const url=`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/levees-j62/${ctx.sha}.json?ref=main`;
+   const url=`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/levees-j75/${ctx.sha}-${ctx.jsonSha}.json?ref=main`;
    const res=await fetcher(url,{headers:{Authorization:`token ${credential}`,Accept:'application/vnd.github.raw+json'},signal:controller.signal,cache:'no-store',redirect:'error'});
    if(!valid()||!res.ok)throw Error('Rapport indisponible');
    const length=res.headers.get('content-length');if(length!==null&&Number(length)>maxBytes)throw Error('Rapport trop volumineux');
@@ -119,10 +145,10 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   let current=null,serial=0,request=null;
   function cancel(){request?.abort();request=null;}
   function update(){const ctx=snapshot();if(!ctx){serial++;cancel();current=null;draw(null,null,'unavailable');return;}
-   if(current&&current.scope===ctx.scope&&current.sha===ctx.sha&&current.deals===ctx.deals){draw(ctx,current.index,current.state);return;}
-   cancel();const n=++serial,ac=new AbortController();request=ac;current={scope:ctx.scope,sha:ctx.sha,deals:ctx.deals,index:null,state:'loading'};draw(ctx,null,'loading');
-   const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&live.scope===ctx.scope&&live.sha===ctx.sha&&live.deals===ctx.deals?live:null;};
-   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;current.index=verify(data,ctx.sha,ctx.deals);current.state='ready';draw(live,current.index,'ready');}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');}).finally(()=>{if(request===ac)request=null;});
+   if(current&&current.scope===ctx.scope&&current.sha===ctx.sha&&current.jsonSha===ctx.jsonSha&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
+   cancel();const n=++serial,ac=new AbortController();request=ac;current={scope:ctx.scope,sha:ctx.sha,jsonSha:ctx.jsonSha,deals:ctx.deals,rows:ctx.rows,index:null,state:'loading'};draw(ctx,null,'loading');
+   const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&live.scope===ctx.scope&&live.sha===ctx.sha&&live.jsonSha===ctx.jsonSha&&live.deals===ctx.deals&&live.rows===ctx.rows?live:null;};
+   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;current.index=verify(data,ctx.sha,ctx.deals,ctx);current.state='ready';draw(live,current.index,'ready');}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');}).finally(()=>{if(request===ac)request=null;});
   }
   return {update,refresh(){current=null;update();}};
  }
@@ -130,24 +156,30 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   if(!api||!root.MVTJ62||root.MVTLeveesJ63Installed)return;
   const old=root.visuRender;if(typeof old!=='function')return;
   const node=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
-  const frenchContract=label=>String(label).replace(/^([1-7])(NT|[SHDC])(?=XX|X|=|[+-]|$)/,(_,level,strain)=>level+({S:'P',H:'C',D:'K',C:'T',NT:'SA'}[strain]));
+  const frenchSeat=s=>s==='W'?'O':s;
   function snapshot(){try{
    const scope=difficultyScope(),fname=root._donnesFichier,gh=getGhContext();if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||!restrictedSessionFile(fname)||!document.getElementById('s-visu')?.classList.contains('active'))return null;
    const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
    if(!meta||meta.token!==getToken()||_visuCache[key]!==visuDeals||! /^[a-f0-9]{40}$/.test(meta.sha)||known&&known!==meta.sha)return null;
-   return {scope,sha:meta.sha,deals:visuDeals,deal:visuDeals[visuIdx]};
+   const jsonSha=sessionExpectedSha(fname),jsonKnown=currentSessionVersion(fname),rows=visuSessionRows;
+   if(! /^[a-f0-9]{40}$/.test(jsonSha||'')||jsonKnown&&jsonKnown!==jsonSha||!(rows===donnes?editorCompetition:rows?.competition===true))return null;
+   return {scope,sha:meta.sha,jsonSha,rows,deals:visuDeals,deal:visuDeals[visuIdx]};
   }catch(_){return null;}}
   async function load(ctx,signal,stillCurrent){return readRaw(ctx,{fetcher:root.fetch.bind(root),context:getGhContext,token:getToken,stillCurrent,signal});}
-  let chosen=null,profile=null,lead=null,mode='reference',last=null,controlsOpen=false;
+  let chosen=null,profile=null,lead=null,mode='reference',last=null,controlsOpen=false,retryTimer=null;
   function draw(ctx,index,state){
+   if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
    const host=document.getElementById('visu-content');if(!host)return;host.querySelector('#mvt-levees-j63')?.remove();if(!ctx||!ctx.deal)return;
    const panel=node('section');panel.id='mvt-levees-j63';panel.style.cssText='box-sizing:border-box;min-width:0;max-width:100%;padding:8px 10px;margin:8px 0 0;border:1px solid var(--border,#777);border-radius:var(--r,10px);color:inherit;background:var(--bg2,transparent);';const heading=node('strong','Levées par couleur');panel.append(heading);
-   if(state!=='ready'){panel.append(node('p',state==='loading'?'Chargement…':'Calcul indisponible pour cette version du PBN.'));if(state!=='loading'){const retry=node('button','Réessayer');retry.type='button';retry.onclick=()=>c.refresh();panel.append(retry);}host.append(panel);return;}
-   const cs=api.candidates(ctx.deal,root.MVTJ41ParCompat);if(!cs.positions.length){panel.append(node('p',cs.reason||'Aucune position PAR.'));host.append(panel);return;}
-   const sig=ctx.sha+'|'+cs.positions.map(p=>p.key).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
-   const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant au PAR');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option',p.declarer+' · '+p.labels.map(frenchContract).join(' / ')+' · '+p.target+' levées');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{controlsOpen=true;chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
+   if(state!=='ready'){panel.append(node('p',state==='loading'?'Chargement…':'Calcul du contrat de référence en attente ou indisponible.'));if(state!=='loading'){const retry=node('button','Réessayer');retry.type='button';retry.onclick=()=>c.refresh();panel.append(retry);retryTimer=setTimeout(()=>{if(!document.hidden&&snapshot())c.refresh();},30000);}host.append(panel);return;}
+   const meta=index.reference(ctx.deal.Board),sessionRow=visuSessionRow(ctx.deal),ref=meta?.reference;
+   if(!meta||meta.ns!==String(sessionRow.ns||'')||meta.eo!==String(sessionRow.eo||'')){panel.append(node('p','Contrats modifiés : publie la séance pour actualiser les levées.'));host.append(panel);return;}
+   if(!ref){panel.append(node('p',meta.reason||'Aucun contrat de référence.'));host.append(panel);return;}
+   const cs=api.candidates({...ctx.deal,ParContract:ref.par},root.MVTJ41ParCompat);if(!cs.positions.length){panel.append(node('p','Position DDS indisponible.'));host.append(panel);return;}
+   const sig=ctx.sha+'|'+ctx.jsonSha+'|'+ref.label+'|'+cs.positions.map(p=>p.key).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
+   const pick=node('select');pick.setAttribute('aria-label','Déclarant du contrat annoncé retenu');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option',frenchSeat(p.declarer)+' · '+ref.label+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{controlsOpen=true;chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
    const r=index.get(chosen);if(!r)return;
-   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs et entames ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});controls.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small',position.declarer+' · '+position.labels.map(frenchContract).join(' / ')+' · '+position.target+' levées');contextLabel.style.cssText='display:block;color:var(--text2,inherit);margin:2px 0;font-size:11px;';panel.append(contextLabel);
+   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs et entames ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});controls.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small',frenchSeat(position.declarer)+' · '+ref.label+' · '+position.target+' levées à double-mort');contextLabel.style.cssText='display:block;color:var(--text2,inherit);margin:2px 0;font-size:11px;';panel.append(contextLabel);
    const modePick=node('select');modePick.setAttribute('aria-label','Mode de sélection');modePick.style.cssText='width:100%;margin:6px 0;';
    for(const [id,label] of [['reference','Référence (défaut)'],['selected','Sélection J62 — expérimentale']]){const o=node('option',label);o.value=id;modePick.append(o);}modePick.value=mode;modePick.onchange=()=>{controlsOpen=controls.open;mode=modePick.value;profile=null;lead=null;draw(ctx,index,state);};controls.append(modePick);
    const sel=node('select');sel.setAttribute('aria-label','Répartition observée');sel.style.cssText='width:100%;margin:6px 0;';const defaultOption=node('option','Plan du mode choisi');defaultOption.value='';sel.append(defaultOption);for(let i=0;i<r.profiles.length;i++){const o=node('option','Répartition '+(i+1));o.value=String(i);sel.append(o);}sel.value=profile===null?'':String(profile);sel.onchange=()=>{controlsOpen=controls.open;profile=sel.value===''?null:+sel.value;lead=null;draw(ctx,index,state);};controls.append(sel);
@@ -171,7 +203,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    details.append(node('p','Fourchettes par couleur gagnante (coupes comptées à l’atout)'),rangeTable,node('small','Les bornes ne sont ni des garanties ni des quotas indépendants : choisir une répartition complète dans la liste.'));
    host.append(panel);
   }
-  const c=controller({snapshot,load,draw,verify:root.MVTJ62.validate});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();
+  const c=controller({snapshot,load,draw,verify:validateReference});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();
   const screen=document.getElementById('s-visu');if(screen)new MutationObserver(()=>{if(!screen.classList.contains('active'))c.update();}).observe(screen,{attributes:true,attributeFilter:['class']});
   root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key===null)c.update();});
  }
