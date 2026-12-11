@@ -1280,7 +1280,7 @@ function getGhContext(){
   const parts = hostname.split('.');
   const onGithub = parts.length>=3 && parts[1]==='github' && parts[2]==='io';
   const owner = onGithub ? parts[0] : 'capgui13';
-  const repo = 'MVT-Private';
+  const repo = isRestrictedGhToken() ? 'MVT-S' : 'MVT-Private';
   return { owner, repo, onGithub };
 }
 
@@ -1512,13 +1512,18 @@ function isGhTokenBad(){ return localStorage.getItem('gh_token_bad')==='1'; }
 function isGhTokenVerified(){
   const t=(localStorage.getItem('gh_token')||'').trim();
   if(!t) return false;
-  return localStorage.getItem('gh_token_verified_value')===t;
+  return localStorage.getItem('gh_token_verified_value')===t && ['MVT-Private','MVT-S'].includes(localStorage.getItem('gh_token_scope'));
 }
 function hasValidGhToken(){ return hasGhToken() && !isGhTokenBad() && isGhTokenVerified(); }
+function isRestrictedGhToken(){return hasValidGhToken() && localStorage.getItem('gh_token_scope')==='MVT-S';}
+function hasAdminGhToken(){return hasValidGhToken() && localStorage.getItem('gh_token_scope')==='MVT-Private';}
+function restrictedSessionFile(name){return /^donnes-nom-.+\.(json|pbn)$/.test(String(name))&&!/(?<!\d)(?:19|20|21)\d{2}[-_]?\d{2}[-_]?\d{2}(?!\d)/.test(name);}
+
 function markGhTokenBad(){
   try{
     localStorage.setItem('gh_token_bad','1');
     localStorage.removeItem('gh_token_verified_value');
+    localStorage.removeItem('gh_token_scope');
   }catch(e){}
   try{ clearPrivateSessionData(); }catch(e){}
   updateTokenIndicator();
@@ -1539,7 +1544,7 @@ function markGhTokenGood(){
   syncHomeToAccess();
 }
 function clearGhTokenBadFlag(){
-  try{ localStorage.removeItem('gh_token_bad'); localStorage.removeItem('gh_token_verified_value'); }catch(e){}
+  try{ localStorage.removeItem('gh_token_bad'); localStorage.removeItem('gh_token_verified_value'); localStorage.removeItem('gh_token_scope'); }catch(e){}
 }
 
 // Un token peut être parfaitement valide sur GitHub mais appartenir à un autre compte.
@@ -1564,25 +1569,25 @@ async function verifyGhOwner(token, expectedOwner){
 async function validateStoredGhToken(){
   const token=(localStorage.getItem('gh_token')||'').trim();
   if(!token) return false;
-  const {owner,repo}=getGhContext();
-  const [ownerOk,repoResult]=await Promise.all([verifyGhOwner(token,owner),fetch(`https://api.github.com/repos/${owner}/${repo}`,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}}).catch(()=>null)]);
-  if((localStorage.getItem('gh_token')||'').trim()!==token)return false;
-  if(ownerOk===false){ markGhTokenBad(); return false; }
-  if(ownerOk!==true) return false; // GitHub momentanément inaccessible : réessai au prochain chargement
-  try{
-    const res=repoResult;
-    if(!res)return false;
-    if(!res.ok){
-      // 401 = token invalide ; 404 = pas d'accès au dépôt privé attendu.
-      // Un 403 peut aussi être une limite API : ne pas condamner le token dans ce cas.
-      if(res.status===401 || res.status===404) markGhTokenBad();
-      return false;
-    }
-  }catch(e){
-    // Erreur réseau : ne pas accorder l'accès, mais ne pas marquer définitivement
-    // un token comme mauvais pour une simple coupure de connexion.
-    return false;
-  }
+  const {owner}=getGhContext();
+  const current=()=> (localStorage.getItem('gh_token')||'').trim()===token;
+  const probe=repo=>fetch(`https://api.github.com/repos/${owner}/${repo}`,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'},cache:'no-store'}).catch(()=>null);
+  const [ownerOk,full]=await Promise.all([verifyGhOwner(token,owner),probe('MVT-Private')]);
+  if(!current())return false;
+  if(ownerOk===false || full?.status===401){markGhTokenBad();return false;}
+  if(ownerOk!==true||!full)return false;
+  let scope;
+  if(full.ok)scope='MVT-Private';
+  else if(full.status===404 || full.status===403){
+    const restricted=await probe('MVT-S');
+    if(!current())return false;
+    if(restricted?.ok)scope='MVT-S';
+    else {if(restricted?.status===401 || (full.status===404 && restricted?.status===404))markGhTokenBad();return false;}
+  }else return false;
+  if(!current())return false;
+  const previous=localStorage.getItem('gh_token_scope');
+  if(previous && previous!==scope)clearPrivateSessionData();
+  localStorage.setItem('gh_token_scope',scope);
   markGhTokenGood();
   return true;
 }
@@ -1619,8 +1624,13 @@ function applyTournoiTokenUI(){
   const resume=document.getElementById('s-tournoi-resume');
   if(withTok) withTok.style.display=has?'':'none';
   if(noTok) noTok.style.display=has?'none':'';
-  if(gerer) gerer.style.display=has?'':'none';
-  if(maj) maj.style.display=has?'':'none';
+  const admin=hasAdminGhToken();
+  if(gerer) gerer.style.display=admin?'':'none';
+  if(maj) maj.style.display=admin?'':'none';
+  const imp=document.querySelector('#gmail-home-header button[onclick="openGen2Fresh();"]');
+  if(imp) imp.style.display=admin?'inline-flex':'none';
+  const gmail=document.getElementById('gmail-import-home');
+  if(gmail) gmail.style.display=admin?'grid':'none';
   if(!has && resume) resume.style.display='none';
 }
 
@@ -1699,6 +1709,7 @@ function renderListeDonnes(){
 // ─── Édition inline (double-clic, desktop) dans "Liste des donnes" ──
 let chipSaveBusy=null;
 function startEditListeChip(el){
+  if(!hasAdminGhToken())return;
   if(el.classList.contains('editing')) return;
   if(chipSaveBusy?.fname===window._donnesFichier){toast('Enregistrement en cours…');return;}
   const num=parseInt(el.dataset.donne);
@@ -1856,6 +1867,7 @@ function syncHomeToAccess(){
 }
 
 function goTo(to){
+  if(isRestrictedGhToken() && ['s-delete','s-gen','s-gen2'].includes(to))return;
   // Sans token valide, l'utilisateur reste sur l'écran public d'information.
   if(refereeScreens.has(to) && !hasValidGhToken()){ syncHomeToAccess(); return; }
   if(pendingSessionOpen)cancelSessionOpen();
@@ -2374,7 +2386,7 @@ function loadState(){
     if(!raw) return null;
     const s=JSON.parse(raw);
     // Expire après 24h
-    if(Date.now()-s.ts > 24*3600*1000){ localStorage.removeItem('bridge_state'); return null; }
+    if(Date.now()-s.ts > 24*3600*1000 || (isRestrictedGhToken() && s.donnesFichier && !restrictedSessionFile(s.donnesFichier))){ localStorage.removeItem('bridge_state'); return null; }
     return s;
   }catch(e){ return null; }
 }
@@ -2472,7 +2484,7 @@ function readTournoiCache(){
   }catch(e){return null;}
 }
 function tournoiSnapshot(files,cached){
-  const tous=files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.json$/i.test(f.name))
+  const tous=files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.json$/i.test(f.name)&&(!isRestrictedGhToken()||restrictedSessionFile(f.name)))
     .sort((a,b)=>b.name.localeCompare(a.name)).map(f=>{
       const iso=storedSessionIdentity(f.name).date;
       return {fname:f.name,date:iso?new Date(iso+'T12:00:00').toISOString():null,sha:f.sha||null};
@@ -2613,6 +2625,7 @@ setInterval(()=>{if(tournoiActive())void initTournoi();},30000);
 document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTournoi();});
 
 async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
+  if(isRestrictedGhToken()&&!restrictedSessionFile(fichier))return;
   if(!hasValidGhToken()){if(!silencieux)syncHomeToAccess();return;}
   if(trigger?.getAttribute('aria-busy')==='true')return;
   const request=silencieux?null:beginSessionOpen('s-paires',fichier,trigger);
@@ -2743,7 +2756,7 @@ addNavListener('btn-next', 1);
 // GÉNÉRATEUR
 // ============================================================
 (function(){
-  const {owner:GH_OWNER_GEN, repo:GH_REPO_GEN}=getGhContext();
+  const {owner:GH_OWNER_GEN}=getGhContext(); const GH_REPO_GEN='MVT-Private';
   const GH_BRANCH_GEN = 'main';
 
   // Afficher le repo cible
@@ -2872,7 +2885,7 @@ addNavListener('btn-next', 1);
 
   async function uploadToGitHub(fname,jsonStr){
     const token=getToken();
-    if(!token || !hasValidGhToken()) return {ok:false,msg:'Accès arbitre requis'};
+    if(!token || !hasAdminGhToken()) return {ok:false,msg:'Accès arbitre requis'};
     const apiUrl=`https://api.github.com/repos/${GH_OWNER_GEN}/${GH_REPO_GEN}/contents/${fname}`;
     let sha;
     try{
@@ -4501,7 +4514,7 @@ function parsePBN(text) {
 }
 
 // ─── GitHub ───────────────────────────────────────────────────
-const {owner:GH_OWNER, repo:GH_REPO}=getGhContext();
+const {owner:GH_OWNER}=getGhContext(); const GH_REPO='MVT-Private';
 const GH_BRANCH = 'main';
 
 function getToken(){ return localStorage.getItem('gh_token')||''; }
@@ -4519,7 +4532,7 @@ function bytesToBase64(bytes){
 
 async function ghUpload(fname, fileContent, isBinary=false, expectedSha=null){
   const token = getToken();
-  if(!token || !hasValidGhToken()) return {ok:false, msg:'Accès arbitre requis'};
+  if(!token || !hasAdminGhToken()) return {ok:false, msg:'Accès arbitre requis'};
   const apiUrl = `https://api.github.com/repos/${GH_OWNER}/${GH_REPO}/contents/${ghPath(fname)}`;
   // Ne pas envoyer Cache-Control comme header manuel : depuis GitHub Pages,
   // ce header peut faire échouer le preflight CORS avant même l'appel API.
@@ -4621,6 +4634,7 @@ function applyPublishedEditorData(data){
 }
 
 async function publish(){
+  if(!hasAdminGhToken())return;
   if(pendingSessionOpen?.screen==='s-gen2'){toast('Chargement de la séance en cours…');return;}
   if(publishRunning){ toast('Publication déjà en cours…'); return; }
   publishRunning=true;
@@ -4732,7 +4746,7 @@ buildTable();
 const GMAIL_IMPORT_CONFIG='gmail-import/config.json';
 let gmailMonitorTimer=null,gmailCountdownTimer=null,gmailNextCheck=null,gmailCountdownEnabled=false,gmailMonitorBusy=false,gmailSettingsBusy=false,gmailMonitorEpoch=0;
 function gmailMonitorOnScreen(){
-  return hasValidGhToken()&&['s-tournoi','s-delete'].some(id=>document.getElementById(id).classList.contains('active'));
+  return hasAdminGhToken()&&['s-tournoi','s-delete'].some(id=>document.getElementById(id).classList.contains('active'));
 }
 function gmailMonitorActive(){return gmailMonitorOnScreen()&&!document.hidden;}
 function gmailMonitorRows(state,monitor,receipts){
@@ -5300,7 +5314,7 @@ async function delGroup(id){
 }
 
 function openGen2Fresh(){
-  if(!hasValidGhToken()) return;
+  if(!hasAdminGhToken()) return;
   cancelSessionOpen();
   loadedSessionRevision=null;
   donnes={};
@@ -5389,7 +5403,7 @@ function updateTokenIndicator(){
   }
   ['btn-params','btn-public-params'].forEach(id=>{
     const btn=document.getElementById(id);
-    if(btn) btn.innerHTML='⚙ Paramètres'+dot;
+    if(btn) btn.innerHTML='⚙ Paramètres'+(isRestrictedGhToken()?' · MVT-S':'')+dot;
   });
 }
 updateTokenIndicator();
@@ -5484,7 +5498,7 @@ function clearModalToken(){
 }
 
 async function uploadSelf(button=null){
-  if(button?.disabled)return;
+  if(button?.disabled||!hasAdminGhToken())return;
   const token = localStorage.getItem('gh_token')||'';
   if(!token || !hasValidGhToken()){ openTokenModal(); return; }
   const {owner:user, repo}=getAppGhContext();
