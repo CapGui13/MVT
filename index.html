@@ -2968,8 +2968,26 @@ function noteCamp(field){return ['noteN','noteS','noteNs'].includes(field)?'ns':
 function hasBoardNote(row){return [...noteFields(true),...noteFields(false)].some(f=>!!row[f])||!!row.note;}
 const MAX_SESSION_BOARDS = 40;
 let sessionBoardCount = 36;
+let sessionBoardNumbers = null;
+function validEditorBoard(n){return Number.isInteger(n)&&n>=1&&n<=MAX_SESSION_BOARDS;}
 function sessionBoardLimit(data) {
-  return Math.max(36,...Object.keys(data).filter(k=>/^\d+$/.test(k)).map(Number).filter(n=>n>=1&&n<=MAX_SESSION_BOARDS));
+  return Math.max(0,...Object.keys(data).filter(k=>/^\d+$/.test(k)).map(Number).filter(validEditorBoard));
+}
+function setEditorBoardLayout(data, boards=null){
+  const actual=Array.isArray(boards)?boards.map(Number).filter(validEditorBoard):[];
+  if(actual.length){
+    // Le PBN est la référence, y compris les donnes sans PAR. Ne jamais masquer une saisie existante.
+    const filled=Object.keys(data).filter(k=>/^\d+$/.test(k)&&data[k]&&(data[k].ns||data[k].eo||hasBoardNote(data[k]))).map(Number).filter(validEditorBoard);
+    sessionBoardNumbers=[...new Set([...actual,...filled])].sort((a,b)=>a-b);
+    sessionBoardCount=Math.max(...sessionBoardNumbers);
+  }else{
+    sessionBoardNumbers=null;
+    sessionBoardCount=sessionBoardLimit(data)||36;
+  }
+}
+function editorBoardNumbers(){
+  if(sessionBoardNumbers)return sessionBoardNumbers;
+  return Array.from({length:Math.max(sessionBoardCount,sessionBoardLimit(donnes))},(_,i)=>i+1);
 }
 let gameDate = '';
 let sessionBase = '';
@@ -2987,6 +3005,7 @@ function resetLocalPbn(){
   pbnImportGeneration++;
   setManualImportProgress('');
   sessionBoardCount = 36;
+  sessionBoardNumbers = null;
   pbnFile = null;
   pbnBytes = null;
   pbnSelectedName = '';
@@ -3381,7 +3400,7 @@ function buildTable() {
   document.getElementById('board-table-head').innerHTML='<th style="width:36px;text-align:center">#</th><th>NS</th><th>EO</th>'+fields.map(f=>'<th class="seat-note-heading" id="th-note-'+noteSide(f)+'">Note '+f.slice(4).toUpperCase()+'</th>').join('');
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = '';
-  for (let i = 1; i <= Math.max(sessionBoardCount,sessionBoardLimit(donnes)); i++) {
+  for (const i of editorBoardNumbers()) {
     const d = getDonne(i);
     const tr = document.createElement('tr');
     tr.id = 'tr-' + i;
@@ -3589,8 +3608,8 @@ async function importPBN(input) {
       window._donnesFichier = null;
       // Ne pas mélanger deux séances différentes ; conserver les saisies si
       // l'on recharge le même fichier dans la séance courante.
-      if(sessionBase&&identity.base!==sessionBase){donnes={};editorCompetition=false;sessionBoardCount=36;}
-      sessionBoardCount = Math.max(sessionBoardCount,sessionBoardLimit(imported.data));
+      if(sessionBase&&identity.base!==sessionBase){donnes={};editorCompetition=false;}
+      setEditorBoardLayout(donnes,Object.keys(imported.data));
       let filled = 0;
       for (const [num, d] of Object.entries(imported.data)) {
         const n = parseInt(num);
@@ -4629,7 +4648,8 @@ function applyPublishedEditorData(data){
       next[n]=editorCompetition?competitionRow(entry):{ns:entry.ns||'',eo:entry.eo||'',noteNs:entry.noteNs||entry.note||'',noteEo:entry.noteEo||''};
   }
   donnes=next;
-  sessionBoardCount=sessionBoardLimit(data);
+  if(sessionBoardNumbers)setEditorBoardLayout(data,sessionBoardNumbers);
+  else sessionBoardCount=Math.max(sessionBoardCount,sessionBoardLimit(data));
   buildTable();
 }
 
@@ -5335,6 +5355,8 @@ async function openGen2FromFile(id,trigger=null){
   const request=beginSessionOpen('s-gen2',g.fname,trigger);
   try{
     const {data,sha}=await readSessionJson(g.fname);
+    if(!sessionOpenIsCurrent(request))return;
+    const boardSource=await prefetchSessionPbn(g.fname);
     await waitSessionPress(request);
     if(!sessionOpenIsCurrent(request))return;
     // Réinitialiser les donnes
@@ -5344,8 +5366,7 @@ async function openGen2FromFile(id,trigger=null){
     // Le PBN correspondant partage le même nom de base que le JSON (donnesYYYY-MM-DD.pbn)
     window._donnesFichier=g.fname;
     recordSessionRevision(g.fname,sha,data);
-    void prefetchSessionPbn(g.fname);
-    sessionBoardCount = sessionBoardLimit(data);
+    setEditorBoardLayout(data,boardSource?.map(d=>d.Board));
     Object.keys(data).forEach(k=>{
       const n=parseInt(k);
       if(/^\d+$/.test(k)&&n>=1&&n<=MAX_SESSION_BOARDS){

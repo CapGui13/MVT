@@ -126,7 +126,7 @@ const doc={
  addEventListener:(event,fn)=>{if(event==='visibilitychange')visibilityCallback=fn;}
 };
 const lifecycle=vm.createContext({
- document:doc,hasValidGhToken:()=>authorized,
+ document:doc,hasValidGhToken:()=>authorized,hasAdminGhToken:()=>authorized,
  gmailMonitorTimer:null,gmailCountdownTimer:null,gmailMonitorEpoch:0,gmailNextCheck:null,gmailCountdownEnabled:false,
  setInterval:(fn,delay)=>{timers.set(++nextTimer,{fn,delay});return nextTimer;},clearInterval:id=>timers.delete(id),
  refreshGmailImport:()=>{refreshes++;},renderGmailCountdown:()=>{renders++;},renderGmailDiagnostic(){},closeGmailDiagnostic(){},setGmailDiagnostic(){},

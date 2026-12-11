@@ -129,12 +129,17 @@ const tableStart=html.indexOf('function buildTable()');
 const tableEnd=html.indexOf('// ─── Import fichier',tableStart);
 assert.ok(sessionStart>=0 && sessionEnd>sessionStart && tableStart>=0 && tableEnd>tableStart, 'Cannot locate board editor');
 vm.runInContext(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(tableStart,tableEnd),context);
-for (const [data,expected] of [[{},36],[{36:{}},36],[{37:{}},37],[{40:{},date:'2026-01-01'},40]]) {
-  vm.runInContext('donnes='+JSON.stringify(data)+';sessionBoardCount=36;buildTable()',context);
+for (const [data,expected] of [[{},36],[{12:{}},12],[{24:{}},24],[{36:{}},36],[{37:{}},37],[{40:{},date:'2026-01-01'},40]]) {
+  vm.runInContext('donnes='+JSON.stringify(data)+';setEditorBoardLayout(donnes);buildTable()',context);
   assert.equal(rows.length,expected*2);
   assert.equal(rows[rows.length-2].id,'tr-'+expected);
 }
-vm.runInContext('donnes={};sessionBoardCount=40;buildTable()',context);
+vm.runInContext('donnes={1:{ns:"1SA"},24:{},36:{}};setEditorBoardLayout(donnes,Array.from({length:24},(_,i)=>i+1));buildTable()',context);
+assert.equal(rows.length,48,'PBN overrides trailing empty JSON rows');
+assert.equal(rows[46].id,'tr-24','Empty last PBN board remains visible');
+vm.runInContext('donnes={3:{},7:{},9:{ns:"2P"}};setEditorBoardLayout(donnes,[3,7]);buildTable()',context);
+assert.deepEqual(rows.filter((_,i)=>i%2===0).map(r=>r.id),['tr-3','tr-7','tr-9'],'Exact board numbers and existing manual entries');
+vm.runInContext('donnes={};sessionBoardNumbers=null;sessionBoardCount=40;buildTable()',context);
 assert.equal(rows.length,80,'An extended session retains empty editor rows');
 vm.runInContext('donnes={};sessionBoardCount=36;buildTable()',context);
 assert.equal(rows.length,72,'New standard session returns to 36 rows');
