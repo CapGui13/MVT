@@ -419,19 +419,14 @@ console.log('MVT competition player: single seat filtering passed.');
   console.log('MVT Howell competition: starting table not required.');
 }
 
-// J73: only show allocations for an exact current session target, never a stale PBN label.
+// J74: keep the original DDS PAR allocation independent from custom session PAR ratings.
 {
  const source=fs.readFileSync('mvt-levees-j63.js','utf8');
- const start=source.indexOf(' function selectSessionPositions('),end=source.indexOf(' function install()',start);
+ const start=source.indexOf('  function draw(ctx,index,state)'),end=source.indexOf('  const c=controller(',start);
  assert.ok(start>=0&&end>start);
- const select=new Function(source.slice(start,end)+'\nreturn selectSessionPositions;')();
- const positions=[{key:'a',declarer:'N',denom:'H',target:10,labels:['4H=']},{key:'b',declarer:'S',denom:'H',target:10,labels:['4H=']},{key:'c',declarer:'W',denom:'D',target:9,labels:['3D=']}];
- const current=[{side:'NS',contract:'4C',seat:'N',trump:1,target:10},{side:'NS',contract:'4C',seat:'S',trump:1,target:10},{side:'EO',contract:'3K',seat:'W',trump:2,target:9},{side:'NS',contract:'4C+1',seat:'N',trump:1,target:11},{side:'NS',contract:'3SA',seat:null,trump:-1,target:9}];
- const result=select(positions,current);
- assert.deepEqual(result.positions.map(p=>[p.key,p.labels]),[['a',['4C']],['b',['4C']],['c',['3K']]]);
- assert.deepEqual(result.missing,['NS 4C+1 (N)','NS 3SA']);
- assert.deepEqual(select(positions,[]),{positions:[],missing:[]});
- assert.deepEqual(select(positions,[current[3]]),{positions:[],missing:['NS 4C+1 (N)']});
- assert.deepEqual(positions[0].labels,['4H='],'Do not mutate validated source positions');
- console.log('Current session allocations: exact seat, denomination, target, French labels and unavailable cases passed.');
+ const draw=source.slice(start,end);
+ assert.ok(draw.includes('api.candidates(ctx.deal,root.MVTJ41ParCompat)'));
+ assert.ok(!draw.includes('visuSessionRow(')&&!draw.includes('MVTPar63.candidates('),'D10 must not use custom PAR');
+ assert.ok(html.includes('MVTPar63.mount(document.getElementById(\'visu-content\'),visuDeals[visuIdx],par63Cache,visuSessionRow(visuDeals[visuIdx])'),'D90 must use custom session PAR');
+ console.log('Separate references: DDS PAR for allocations; current session PAR for difficulty passed.');
 }

@@ -126,22 +126,11 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   }
   return {update,refresh(){current=null;update();}};
  }
- function selectSessionPositions(positions,choices){
-  const found=new Map(),missing=new Set();
-  for(const c of choices){
-   const label=c.side+' '+c.contract+(c.seat?' ('+({N:'N',E:'E',S:'S',W:'O'}[c.seat]||c.seat)+')':'');
-   const denom=c.trump===-1?'NT':'SHDC'[c.trump];
-   const p=c.seat&&positions.find(x=>x.declarer===c.seat&&x.denom===denom&&x.target===c.target);
-   if(!p){missing.add(label);continue;}
-   if(!found.has(p.key))found.set(p.key,{...p,labels:[]});
-   const entry=found.get(p.key);if(!entry.labels.includes(c.contract))entry.labels.push(c.contract);
-  }
-  return {positions:[...found.values()],missing:[...missing]};
- }
  function install(){
   if(!api||!root.MVTJ62||root.MVTLeveesJ63Installed)return;
   const old=root.visuRender;if(typeof old!=='function')return;
   const node=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
+  const frenchContract=label=>String(label).replace(/^([1-7])(NT|[SHDC])(?=XX|X|=|[+-]|$)/,(_,level,strain)=>level+({S:'P',H:'C',D:'K',C:'T',NT:'SA'}[strain]));
   function snapshot(){try{
    const scope=difficultyScope(),fname=root._donnesFichier,gh=getGhContext();if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||!restrictedSessionFile(fname)||!document.getElementById('s-visu')?.classList.contains('active'))return null;
    const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
@@ -154,15 +143,11 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    const host=document.getElementById('visu-content');if(!host)return;host.querySelector('#mvt-levees-j63')?.remove();if(!ctx||!ctx.deal)return;
    const panel=node('section');panel.id='mvt-levees-j63';panel.style.cssText='box-sizing:border-box;min-width:0;max-width:100%;padding:8px 10px;margin:8px 0 0;border:1px solid var(--border,#777);border-radius:var(--r,10px);color:inherit;background:var(--bg2,transparent);';const heading=node('strong','Levées par couleur');panel.append(heading);
    if(state!=='ready'){panel.append(node('p',state==='loading'?'Chargement…':'Calcul indisponible pour cette version du PBN.'));if(state!=='loading'){const retry=node('button','Réessayer');retry.type='button';retry.onclick=()=>c.refresh();panel.append(retry);}host.append(panel);return;}
-   const original=api.candidates(ctx.deal,root.MVTJ41ParCompat);
-   const choices=MVTPar63.candidates(ctx.deal,null,visuSessionRow(ctx.deal));
-   const cs=selectSessionPositions(original.positions,choices);
-   if(cs.missing.length){const notice=node('small','Répartition non disponible pour : '+cs.missing.join(' ; ')+'.');notice.style.cssText='display:block;color:var(--text2,inherit);margin:4px 0;overflow-wrap:anywhere;';panel.append(notice);}
-   if(!cs.positions.length){panel.append(node('p',choices.length?'Aucun plan calculé pour les contrats de cette séance.':'Aucun PAR renseigné pour cette donne.'));host.append(panel);return;}
-   const sig=ctx.sha+'|'+cs.positions.map(p=>p.key+':'+p.labels.join('/')).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
-   const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant au PAR');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option',p.declarer+' · '+p.labels.join(' / ')+' · '+p.target+' levées');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{controlsOpen=true;chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
+   const cs=api.candidates(ctx.deal,root.MVTJ41ParCompat);if(!cs.positions.length){panel.append(node('p',cs.reason||'Aucune position PAR.'));host.append(panel);return;}
+   const sig=ctx.sha+'|'+cs.positions.map(p=>p.key).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
+   const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant au PAR');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option',p.declarer+' · '+p.labels.map(frenchContract).join(' / ')+' · '+p.target+' levées');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{controlsOpen=true;chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
    const r=index.get(chosen);if(!r)return;
-   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs et entames ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});controls.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small',position.declarer+' · '+position.labels.join(' / ')+' · '+position.target+' levées');contextLabel.style.cssText='display:block;color:var(--text2,inherit);margin:2px 0;font-size:11px;';panel.append(contextLabel);
+   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs et entames ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});controls.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small',position.declarer+' · '+position.labels.map(frenchContract).join(' / ')+' · '+position.target+' levées');contextLabel.style.cssText='display:block;color:var(--text2,inherit);margin:2px 0;font-size:11px;';panel.append(contextLabel);
    const modePick=node('select');modePick.setAttribute('aria-label','Mode de sélection');modePick.style.cssText='width:100%;margin:6px 0;';
    for(const [id,label] of [['reference','Référence (défaut)'],['selected','Sélection J62 — expérimentale']]){const o=node('option',label);o.value=id;modePick.append(o);}modePick.value=mode;modePick.onchange=()=>{controlsOpen=controls.open;mode=modePick.value;profile=null;lead=null;draw(ctx,index,state);};controls.append(modePick);
    const sel=node('select');sel.setAttribute('aria-label','Répartition observée');sel.style.cssText='width:100%;margin:6px 0;';const defaultOption=node('option','Plan du mode choisi');defaultOption.value='';sel.append(defaultOption);for(let i=0;i<r.profiles.length;i++){const o=node('option','Répartition '+(i+1));o.value=String(i);sel.append(o);}sel.value=profile===null?'':String(profile);sel.onchange=()=>{controlsOpen=controls.open;profile=sel.value===''?null:+sel.value;lead=null;draw(ctx,index,state);};controls.append(sel);
