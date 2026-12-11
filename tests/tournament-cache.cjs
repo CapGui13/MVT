@@ -15,7 +15,7 @@ function node(){
 }
 const document={hidden:false,getElementById:id=>id==='s-tournoi'?home:id==='tournoi-list'?list:sub,createElement:node,addEventListener(){}};
 const context=vm.createContext({document,window:{matchMedia:()=>({matches:reduced})},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
- deleteListGeneration:0,invalidateSessionPbn(){},invalidateSessionDifficulty(){},hasValidGhToken:()=>authorized,applyTournoiTokenUI(){},getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
+ deleteListGeneration:0,invalidateSessionPbn(){},invalidateSessionDifficulty(){},hasValidGhToken:()=>authorized,isRestrictedGhToken:()=>false,applyTournoiTokenUI(){},getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
  loadState:()=>null,checkForUpdate(){},markGhTokenBad(){authorized=false;storage.delete('bridge_tournoi_list');list.children.length=0;},
  fetch:async()=>deferred?await deferred:{ok:true,json:async()=>files},ghReadJsonFile:async (fname,ref,onVersion)=>{reads.push(fname);onVersion?.(files.find(f=>f.name===fname)?.sha||null);return {'1':{},'2':{},date:'x'};},getToken:()=>storage.get('gh_token')||'',setInterval(){},chargerTournoi(){}});
 vm.runInContext(html.slice(html.indexOf('function validSessionDate('),html.indexOf('function publicationBase(')),context);
