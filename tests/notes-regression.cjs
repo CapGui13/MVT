@@ -439,3 +439,43 @@ console.log('MVT competition player: single seat filtering passed.');
  assert.ok(html.includes('MVTPar63.mount(document.getElementById(\'visu-content\'),visuDeals[visuIdx],par63Cache,visuSessionRow(visuDeals[visuIdx])'),'D90 must use custom session PAR');
  console.log('J75: announced-only reference, DDS maximum, immutable input, revision and D90 separation passed.');
 }
+
+// Visualizer scroll: save list position before resetting, do not reset again
+// when the asynchronous PBN or difficulty report arrives, restore on back.
+{
+ const navStart=html.indexOf('function goTo(to)'),navEnd=html.indexOf('// Groupe les entrées DB',navStart);
+ const visuStart=html.indexOf('async function openVisu(boardNum)'),visuEnd=html.indexOf('function visuSessionRow(',visuStart);
+ const build=new Function('document','window','requestAnimationFrame','readSessionPbn','difficultyStore',"\n const appScreens=['s-liste-donnes','s-visu','s-gen2'],refereeScreens=new Set(appScreens),screenScrollPos={};\n let navHistory=[],pendingSessionOpen=null,par63Generation=0,par63Entry=null,par63Cache=null,visuDeals=[],visuIdx=0,visuSessionRows={},donnes={},donnesData={},pbnFile=null;\n const _visuCache=window.warm?{'gh:session.pbn':[]}:{}; \n const isRestrictedGhToken=()=>false,hasValidGhToken=()=>true,getToken=()=> 'token',difficultyScope=()=> 'scope';\n const cancelSessionOpen=()=>{},stopDifficultyRefresh=()=>{},stopMobileSessionPrefetch=()=>{},scheduleDifficultyRefresh=()=>{},applyVisuDifficulty=()=>{},visuRender=()=>{};\n "+
+ html.slice(navStart,navEnd)+html.slice(visuStart,visuEnd)+
+ '\nreturn {openVisu,goBack,visuNav,screenScrollPos};');
+ function setup(warm){
+  const frames=[],calls=[],els=new Map();let resolvePbn,resolveDifficulty;
+  const pbn=new Promise(r=>resolvePbn=r),difficulty=new Promise(r=>resolveDifficulty=r);
+  for(const id of ['s-liste-donnes','s-visu','s-gen2','visu-content','visu-prev','visu-next','visu-ctr']){
+   let active=id==='s-liste-donnes';els.set(id,{innerHTML:id==='visu-content'?'previous diagram':'',classList:{contains:()=>active,add:()=>{active=true;},remove:()=>{active=false;}}});
+  }
+  const doc={getElementById:id=>els.get(id)};
+  const win={_donnesFichier:'session.json',scrollY:840,warm,scrollTo(x,y){calls.push(y);this.scrollY=y;}};
+  const api=build(doc,win,f=>frames.push(f),()=>pbn,{peek:()=>null,read:()=>difficulty});
+  return {api,win,calls,frames,els,resolvePbn,resolveDifficulty};
+ }
+ (async()=>{
+  for(const warm of [false,true]){
+   const x=setup(warm),pending=x.api.openVisu(2);
+   assert.equal(x.api.screenScrollPos['s-liste-donnes'],840);
+   assert.equal(x.win.scrollY,0);
+   assert.ok(!x.els.get('visu-content').innerHTML.includes('previous diagram'));
+   x.resolvePbn([{Board:1},{Board:2}]);await pending;
+   assert.deepEqual(x.calls,[0],'PBN rendering must not add another scroll');
+   x.win.scrollY=125; x.resolveDifficulty({});await Promise.resolve();await Promise.resolve();
+   assert.equal(x.win.scrollY,125,'async difficulty must not override user scrolling');
+   x.api.goBack();x.frames.shift()();
+   assert.equal(x.win.scrollY,840);
+  }
+  const x=setup(false),pending=x.api.openVisu(2);
+  x.api.goBack();x.frames.shift()();x.resolvePbn([{Board:2}]);await pending;
+  assert.equal(x.win.scrollY,840,'late PBN response must not scroll the list');
+  console.log('Visualizer scroll: warm/cold opening, async update, early back and list restoration passed.');
+ })().catch(e=>{console.error(e);process.exitCode=1;});
+ assert.ok(html.includes('html:has(#s-visu.active){overflow-anchor:none;}'));
+}

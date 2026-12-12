@@ -338,7 +338,9 @@ tbody td input.note-input:focus{background:var(--bg4);box-shadow:inset 0 0 0 1.5
 
 /* ── Visualiseur de donnes (s-visu) ── */
 
-#s-visu{padding-bottom:env(safe-area-inset-bottom,34px);}
+#s-visu{padding-bottom:env(safe-area-inset-bottom,34px);overflow-anchor:none;}
+/* Le document défile, pas le diagramme. Ne pas ancrer le scroll aux panneaux chargés après coup. */
+html:has(#s-visu.active){overflow-anchor:none;}
 #s-visu .visu-nav{display:flex;align-items:center;justify-content:space-between;padding:.75rem 0;margin-bottom:.75rem;border-bottom:1px solid var(--border);}
 #s-visu .visu-ctr{font-size:13px;color:var(--text2);}
 #s-visu .visu-arr{display:flex;gap:6px;}
@@ -1898,7 +1900,8 @@ function goBack(){
   target.classList.add('active');
   if(prev==='s-delete')observeMobileSessions(document.getElementById('delete-list'));
   if((prev==='s-liste-donnes' || prev==='s-gen2' || prev==='s-delete' || prev==='s-tournoi') && screenScrollPos[prev]!==undefined){
-    requestAnimationFrame(()=>window.scrollTo(0, screenScrollPos[prev]));
+    const savedY=screenScrollPos[prev];
+    requestAnimationFrame(()=>{if(target.classList.contains('active'))window.scrollTo(0,savedY);});
   }
   if(prev==='s-tournoi'){
     donnesData={};
@@ -5813,6 +5816,10 @@ async function openVisu(boardNum) {
   const isCurrent=()=>parGeneration===par63Generation && window._donnesFichier===fname && hasValidGhToken() && getToken()===visuToken && document.getElementById('s-visu').classList.contains('active');
   goTo('s-visu');
   if(!isCurrent())return;
+  // goTo a déjà mémorisé le scroll de la liste. Enlever l'ancien
+  // diagramme avant de remettre le document en haut, même avec le PBN en cache.
+  document.getElementById('visu-content').innerHTML='';
+  window.scrollTo(0,0);
   document.getElementById('visu-prev').disabled=true;
   document.getElementById('visu-next').disabled=true;
   document.getElementById('visu-ctr').textContent='';
