@@ -485,13 +485,13 @@ console.log('MVT competition player: single seat filtering passed.');
 {
  const source=html.match(/<script id="mvt-ios-safe-area-init">([\s\S]*?)<\/script>/);
  assert.ok(source,'Missing standalone initialization');
- const init=new Function('navigator','document',source[1]);
- for(const [nav,expected] of [[{standalone:true},['mvt-ios-standalone']],[{standalone:false},[]],[{},[]]]){
-  const classes=[];init(nav,{documentElement:{classList:{add:x=>classes.push(x)}}});
+ const init=new Function('navigator','document','window',source[1]);
+ for(const [nav,displayMode,expected] of [[{standalone:true},false,['mvt-ios-standalone']],[{userAgent:'iPhone'},true,['mvt-ios-standalone']],[{userAgent:'iPhone',standalone:false},false,[]],[{userAgent:'Android'},true,[]],[{},false,[]]]){
+  const classes=[];init(nav,{documentElement:{classList:{add:x=>classes.push(x)}}},{matchMedia:()=>({matches:displayMode})});
   assert.deepEqual(classes,expected);
  }
- assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:20px;}'),'iPhone 6 status-bar protection');
- assert.ok(html.includes('--mvt-safe-top:max(20px,env(safe-area-inset-top,0px))'));
+ assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:30px;}'),'iOS status-bar protection after reported clipping');
+ assert.ok(html.includes('--mvt-safe-top:max(30px,env(safe-area-inset-top,0px))'));
  assert.ok(html.includes('html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}'));
  assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{top:var(--mvt-safe-top);}'));
  assert.ok(html.includes('html.mvt-ios-standalone #s-gen2 .par-topbar{top:var(--mvt-safe-top);}'));
@@ -503,7 +503,7 @@ console.log('MVT competition player: single seat filtering passed.');
 assert.ok(html.includes('html.mvt-ios-standalone body>.wrap{padding-top:0;}'));
 assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{padding-top:0;}'));
 assert.ok(html.includes('.wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}'));
-console.log('iOS decorative top spacing removed; minimum inset 20px, larger insets retained.');
+console.log('iOS decorative top spacing removed; minimum inset 30px, larger insets retained.');
 
 
 // Update detection is per full document startup, never throttled by a persisted TTL.
@@ -552,3 +552,7 @@ console.log('iOS decorative top spacing removed; minimum inset 20px, larger inse
  assert.equal(new URL(destination).searchParams.get('other'),'1');
  console.log('Visible version and unconditional manual reload verified.');
 }
+
+assert.ok(html.includes("if(to!=='s-visu'&&document.documentElement&&document.documentElement.classList.contains('mvt-ios-standalone'))window.scrollTo(0,0);"));
+assert.ok(html.includes("getComputedStyle(document.body).paddingTop"));
+console.log('iOS opening scroll reset and actual padding diagnostic present.');
