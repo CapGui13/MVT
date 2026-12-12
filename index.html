@@ -535,8 +535,9 @@ html.mvt-ios-standalone::before{content:"";position:fixed;top:0;left:0;right:0;h
     <p class="err err-inline" id="e-paire-howell" style="min-height:16px;visibility:hidden;display:block">Numéro invalide</p>
   </div>
   <div class="field" id="field-interwoven-plan" style="display:none">
-    <label>Plan officiel de votre section (12 tables)</label>
-    <p style="font-size:12px;color:var(--text2);margin-bottom:8px">Importez le plan exact de l'organisateur, ou votre fiche personnelle. Aucun déplacement n'est déduit d'un autre Howell.</p>
+    <label>Plan de votre section (12 tables)</label>
+    <p id="interwoven-plan-info" style="font-size:12px;color:var(--text2);margin-bottom:8px"></p>
+    <p style="font-size:12px;color:var(--text2);margin-bottom:8px">Si votre organisateur utilise un autre mouvement, importez son plan exact ou votre fiche personnelle ci-dessous.</p>
     <input type="file" id="f-interwoven-file" accept=".csv,.txt,text/csv,text/plain" onchange="readInterwovenFile(this)" style="font-size:12px;margin-bottom:8px"/>
     <textarea id="f-interwoven-plan" rows="5" spellcheck="false" placeholder="Tour;Table;NS;EO;Donnes&#10;ou Tour;Table;Sens;Donnes (fiche personnelle)" style="width:100%;padding:9px;border-radius:8px;border:1px solid var(--border);background:var(--bg2);color:var(--text);font:inherit;font-size:13px;"></textarea>
     <p class="err" id="e-interwoven-plan" style="display:none"></p>
@@ -1241,6 +1242,28 @@ const HOWELL_KEY_MAP = {
 
 // Interwoven: import exact official assignments, never infer them from table count.
 function interwovenAvailable(p,data){return p===24&&data?.competition===true;}
+// MMHEM 48 paires, séance 3 : SectionA.bws / SectionB.bws, 11 x 2.
+// First round taken from the BWS; rotation verified against all 264 assignments.
+const INTERWOVEN_22_FIRST=[[112,101,1],[211,207,3],[110,102,5],[205,210,7],[202,204,9],[209,208,11],[108,109,13],[111,105,15],[103,107,17],[203,206,19],[106,104,21],[201,212,1]];
+function interwoven22Available(data){
+  const ids=Object.keys(data||{}).filter(k=>/^\d+$/.test(k)).map(Number);
+  return data?.competition===true&&ids.length===22&&Array.from({length:22},(_,i)=>i+1).every(n=>ids.includes(n));
+}
+function interwoven22Plan(pair,data){
+  if(!interwoven22Available(data))throw Error('Plan automatique disponible uniquement pour les 22 donnes 1 à 22. Importez le plan exact de votre séance.');
+  const group=Math.floor(pair/100),n=pair%100;
+  if(!Number.isInteger(pair)||group<1||group>4||n<1||n>12)throw Error('Saisissez le numéro complet de votre paire : 101–112, 201–212, 301–312 ou 401–412.');
+  const offset=group>=3?200:0,section=offset?'B':'A';
+  const lines=['Tour;Table;NS;EO;Donnes'];
+  for(let r=0;r<11;r++){
+    const rotate=p=>p-p%100+(p%100===12?12:(p%100-1+r)%11+1)+offset;
+    INTERWOVEN_22_FIRST.forEach(([ns,eo,first],i)=>{
+      const b=(first-1+2*r)%22+1;
+      lines.push([r+1,section+(i+1),rotate(ns),rotate(eo),b+'-'+(b+1)].join(';'));
+    });
+  }
+  return lines.join('\n');
+}
 function parseInterwovenPlan(raw,pair,data){
   if(data?.competition!==true)throw Error('Réservé aux séances de compétition.');
   if(!Number.isInteger(pair)||pair<1||pair>9999)throw Error('Numéro de paire invalide.');
@@ -2064,7 +2087,7 @@ function renderOptionBtn(el,g,best){
         <span style="font-size:11px;line-height:1;position:relative;top:-1px;${bestStyle}">⭐</span>
         <span style="font-size:11px;color:#f87171;font-weight:600;line-height:1;position:relative;top:-1px;${defStyle}">déficient</span>
       </div>
-      <div class="option-detail">${g.mouvement==='interwoven'?'12 tables · plan officiel à importer':g.tables+' tables · '+toursLabel+' donnes · '+dc+' en circulation'}</div>
+      <div class="option-detail">${g.mouvement==='interwoven'?(interwoven22Available(donnesData)?'12 tables · 11 × 2 donnes · plan intégré':'12 tables · plan officiel à importer'):g.tables+' tables · '+toursLabel+' donnes · '+dc+' en circulation'}</div>
     </div>
     <span class="option-badge ${MOUV_BADGE[g.mouvement]}">${MOUV_SHORT[g.mouvement]}</span>`;
   btn.onclick=()=>selectMouvement(g);
@@ -2080,7 +2103,7 @@ function updateOptions(){
 
   const mitchellGroups=getGrouped(p,DB);
   const howellGroups=getGrouped(p,DB_HOWELL);
-  if(interwovenAvailable(p,donnesData))howellGroups.push({mouvement:'interwoven',tables:12,options:[{tours:0,dpt:0,donnesCirc:0}],deficient:false});
+  if(interwovenAvailable(p,donnesData))howellGroups.push({mouvement:'interwoven',tables:12,options:[{tours:interwoven22Available(donnesData)?11:0,dpt:interwoven22Available(donnesData)?2:0,donnesCirc:interwoven22Available(donnesData)?22:0}],deficient:false});
   const allGroups=[...mitchellGroups,...howellGroups];
 
   el.innerHTML='';
@@ -2178,7 +2201,14 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   if(mv==='interwoven'&&!interwovenAvailable(nbPaires,donnesData))return;
   const planField=document.getElementById('field-interwoven-plan');
   planField.style.display=mv==='interwoven'?'':'none';
-  if(mv==='interwoven'){document.getElementById('f-interwoven-plan').value='';document.getElementById('f-interwoven-file').value='';err('e-interwoven-plan',0);}
+  if(mv==='interwoven'){
+    document.getElementById('f-interwoven-plan').value='';
+    document.getElementById('f-interwoven-file').value='';
+    document.getElementById('interwoven-plan-info').textContent=interwoven22Available(donnesData)
+      ?'Plan 22 donnes intégré (11 positions). Saisissez votre numéro de paire complet : 101–112 ou 201–212 (section A), 301–312 ou 401–412 (section B). Laissez le plan ci-dessous vide pour utiliser le mouvement intégré.'
+      :'Cette séance ne correspond pas au plan intégré de 22 donnes : importez le plan exact.';
+    err('e-interwoven-plan',0);
+  }
   const isHowell=['classique','heredia','interwoven'].includes(mv);
   mode=isHowell?mv:(mv==='guerid'?'guerid':mv==='saut'?'saut':'mitchell');
   document.getElementById('f-tables').value=tables;
@@ -2323,7 +2353,8 @@ function start(){
     if(!interwovenAvailable(window._nbPairesHowell,donnesData))return;
     try{
       const P=Number(document.getElementById('f-paire-howell').value);
-      const itinerary=parseInterwovenPlan(document.getElementById('f-interwoven-plan').value,P,donnesData);
+      const raw=document.getElementById('f-interwoven-plan').value.trim();
+      const itinerary=parseInterwovenPlan(raw||interwoven22Plan(P,donnesData),P,donnesData);
       cfg={N:12,R:itinerary.length,D:itinerary[0].boards.length,mode,paireHowell:P,nbPaires:24,itinerary};
       sim=[];err('e-interwoven-plan',0);err('e-paire-howell',0);
     }catch(e){document.getElementById('e-interwoven-plan').textContent=e.message;err('e-interwoven-plan',1);return;}
