@@ -415,7 +415,7 @@ console.log('MVT competition player: single seat filtering passed.');
     assert.equal(cfg.competition,true);
     assert.equal(cfg.startTable,undefined);
   }
-  assert.ok(html.includes("document.getElementById('field-table').style.display=isHowell?'none':'';"));
+  assert.ok(html.includes("document.getElementById('field-table').style.display=isHowell&&!autoInterwoven?'none':'';"));
   console.log('MVT Howell competition: starting table not required.');
 }
 
@@ -582,4 +582,22 @@ console.log('iOS opening scroll reset and actual padding diagnostic present.');
  assert.ok(html.slice(html.indexOf('function updateOptions(){'),html.indexOf('function renderPublicOption')).includes('interwovenAvailable(p,donnesData)'));
  assert.ok(!html.slice(html.indexOf('function updatePublicOptions(){'),html.indexOf('function selectMouvement')).includes('interwoven'));
  console.log('Interwoven: competition-only gating, exact section/personal plan, pair IDs, rounds and board validation passed.');
+}
+
+// MVT-S large text: preference is local and never applies to standard MVT.
+{
+ const start=html.indexOf('function readMvtSLargeText('),end=html.indexOf('function updateListeDonnesBtn(',start);
+ let restricted=false,active=false;
+ const storage=new Map(),control={hidden:true,attributes:{},setAttribute(k,v){this.attributes[k]=v;}};
+ const doc={documentElement:{classList:{toggle(name,v){assert.equal(name,'mvt-s-large-text');active=v;}}},getElementById(){return control;}};
+ const api=new Function('localStorage','document','isRestrictedGhToken',html.slice(start,end)+'\nreturn {syncMvtSLargeText,toggleMvtSLargeText};')({getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},doc,()=>restricted);
+ api.syncMvtSLargeText();assert.equal(active,false);assert.equal(control.hidden,true);
+ api.toggleMvtSLargeText();assert.equal(storage.size,0);
+ restricted=true;api.syncMvtSLargeText();assert.equal(control.hidden,false);assert.equal(active,false);
+ api.toggleMvtSLargeText();assert.equal(active,true);assert.equal(control.attributes['aria-pressed'],'true');
+ restricted=false;api.syncMvtSLargeText();assert.equal(active,false);assert.equal(control.hidden,true);
+ restricted=true;api.syncMvtSLargeText();assert.equal(active,true);
+ api.toggleMvtSLargeText();assert.equal(active,false);
+ assert.ok(!html.includes('id="mvt-s-note-dialog"'));
+ console.log('MVT-S large-text toggle: scope, persistence and removal of magnifier passed.');
 }
