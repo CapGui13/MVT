@@ -405,14 +405,11 @@ html:has(#s-visu.active){overflow-anchor:none;}
   #s-visu .par63-contract{letter-spacing:-.45px}
 }
 
-/* iOS installé : marge de 10px sur les petits écrans (iPhone 6).
-   Les grands écrans conservent leur protection précédente, notamment les encoches. */
-html.mvt-ios-standalone{--mvt-safe-top:10px;}
-@media (min-device-height:668px), (min-device-width:668px){
-  html.mvt-ios-standalone{--mvt-safe-top:20px;}
-  @supports (padding-top:max(20px,env(safe-area-inset-top,0px))){
-    html.mvt-ios-standalone{--mvt-safe-top:max(20px,env(safe-area-inset-top,0px));}
-  }
+/* iOS installé : protéger la barre d'état (20px sur iPhone 6),
+   et respecter les insets plus grands sur les modèles avec encoche. */
+html.mvt-ios-standalone{--mvt-safe-top:20px;}
+@supports (padding-top:max(20px,env(safe-area-inset-top,0px))){
+  html.mvt-ios-standalone{--mvt-safe-top:max(20px,env(safe-area-inset-top,0px));}
 }
 html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}
 /* Pas d'espacement décoratif supplémentaire en mode app iOS. */
