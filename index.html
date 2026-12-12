@@ -1242,8 +1242,9 @@ const HOWELL_KEY_MAP = {
 
 // Interwoven: import exact official assignments, never infer them from table count.
 function interwovenAvailable(p,data){return p===24&&data?.competition===true;}
-// MMHEM 48 paires, séance 3 : SectionA.bws / SectionB.bws, 11 x 2.
-// First round taken from the BWS; rotation verified against all 264 assignments.
+// Magic Contest France 4.14.7.4, Howell entrelacés 12 tables / 22 donnes.
+// TT.pdf, 12 cartons-guides : 132 affectations de référence.
+// Les changements fléchés sont à la table 12, tours 8, 10 et 11.
 const INTERWOVEN_22_FIRST=[[112,101,1],[211,207,3],[110,102,5],[205,210,7],[202,204,9],[209,208,11],[108,109,13],[111,105,15],[103,107,17],[203,206,19],[106,104,21],[201,212,1]];
 function interwoven22Available(data){
   const ids=Object.keys(data||{}).filter(k=>/^\d+$/.test(k)).map(Number);
@@ -1259,18 +1260,20 @@ function interwoven22Plan(pair,data){
     const rotate=p=>p-p%100+(p%100===12?12:(p%100-1+r)%11+1)+offset;
     INTERWOVEN_22_FIRST.forEach(([ns,eo,first],i)=>{
       const b=(first-1+2*r)%22+1;
-      lines.push([r+1,section+(i+1),rotate(ns),rotate(eo),b+'-'+(b+1)].join(';'));
+      const arrowSwitch=i===11&&[8,10,11].includes(r+1);
+      const n=rotate(ns),e=rotate(eo);
+      lines.push([r+1,section+(i+1),arrowSwitch?e:n,arrowSwitch?n:e,b+'-'+(b+1)].join(';'));
     });
   }
   return lines.join('\n');
 }
-// Both BWS sections have identical table/side/board assignments after removing
-// the section-specific pair-number offset. No section or pair ID is needed.
+// La référence Magic Contest est paramétrée pour une section de 12 tables.
+// Aucun numéro de paire ni lettre de section n'est requis.
 function interwoven22FromStart(table,side,data){
   if(!Number.isInteger(table)||table<1||table>12||!['NS','EO'].includes(side))throw Error('Choisissez une table de 1 à 12 et votre sens de départ.');
   const pair=INTERWOVEN_22_FIRST[table-1][side==='NS'?0:1];
   const itinerary=parseInterwovenPlan(interwoven22Plan(pair,data),pair,data)
-    .map(pos=>({...pos,table:pos.table.replace(/^A/,''),opponent:null}));
+    .map(pos=>({...pos,table:pos.table.replace(/^A/,''),opponent:null,arrowSwitch:pos.table==='A12'&&[8,10,11].includes(pos.round)}));
   return {pair,itinerary};
 }
 function parseInterwovenPlan(raw,pair,data){
@@ -2096,7 +2099,7 @@ function renderOptionBtn(el,g,best){
         <span style="font-size:11px;line-height:1;position:relative;top:-1px;${bestStyle}">⭐</span>
         <span style="font-size:11px;color:#f87171;font-weight:600;line-height:1;position:relative;top:-1px;${defStyle}">déficient</span>
       </div>
-      <div class="option-detail">${g.mouvement==='interwoven'?(interwoven22Available(donnesData)?'12 tables · 11 × 2 donnes · plan intégré':'12 tables · plan officiel à importer'):g.tables+' tables · '+toursLabel+' donnes · '+dc+' en circulation'}</div>
+      <div class="option-detail">${g.mouvement==='interwoven'?(interwoven22Available(donnesData)?'12 tables · 11 × 2 donnes · Magic Contest':'12 tables · plan officiel à importer'):g.tables+' tables · '+toursLabel+' donnes · '+dc+' en circulation'}</div>
     </div>
     <span class="option-badge ${MOUV_BADGE[g.mouvement]}">${MOUV_SHORT[g.mouvement]}</span>`;
   btn.onclick=()=>selectMouvement(g);
@@ -2427,7 +2430,7 @@ function render(){
     document.getElementById('d-table').textContent=pos.table;
     mySens=pos.side;donnes=pos.boards;
     document.getElementById('d-sens').textContent=pos.side==='NS'?'N / S':'E / O';
-    document.getElementById('d-mode').textContent=cfg.interwovenStart?'Howell Interwoven':'Howell Interwoven · paire '+cfg.paireHowell+(pos.opponent?' / '+pos.opponent:'');
+    document.getElementById('d-mode').textContent=cfg.interwovenStart?'Howell Interwoven'+(pos.arrowSwitch?' · Changement fléché':''):'Howell Interwoven · paire '+cfg.paireHowell+(pos.opponent?' / '+pos.opponent:'');
   }else if(isHowell){
     document.getElementById('d-label-table').textContent='Paire';
     document.getElementById('d-label-sens').textContent='Sens';
@@ -2603,6 +2606,11 @@ async function resumeTournoi(){
     if(donnesData.competition===true)cfg.competition=true;
   }
   if(cfg.mode==='interwoven'&&donnesData.competition!==true){goTo('s-tournoi');return;}
+  // Recalculer également les itinéraires automatiques enregistrés avant la correction.
+  if(cfg.mode==='interwoven'&&cfg.interwovenStart){
+    try{cfg.itinerary=interwoven22FromStart(cfg.T,cfg.sens,donnesData).itinerary;saveState();}
+    catch(e){goTo('s-tournoi');return;}
+  }
   render();
 }
 
