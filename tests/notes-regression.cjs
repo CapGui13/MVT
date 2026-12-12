@@ -498,3 +498,9 @@ console.log('MVT competition player: single seat filtering passed.');
  assert.ok(html.includes('html.mvt-ios-standalone::before{'));
  console.log('iOS standalone safe area: legacy fallback, mode isolation, fixed/sticky headers passed.');
 }
+
+// Keep the full iOS status-bar protection; only compact the original 24px spacing.
+assert.ok(html.includes('html.mvt-ios-standalone body>.wrap{padding-top:14px;}'));
+assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{padding-top:14px;}'));
+assert.ok(html.includes('.wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}'));
+console.log('iOS top spacing compacted by 10px; safe-area and other modes unchanged.');
