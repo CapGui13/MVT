@@ -538,3 +538,17 @@ console.log('iOS decorative top spacing removed; minimum inset 20px, larger inse
  assert.ok(!html.includes('const CACHE_TTL=60*60*1000'));
  assert.ok(html.includes('void checkForUpdate();'));
 }
+
+// The visible build label matches the embedded version; reload is independent of the update API.
+{
+ const version=html.match(/<meta name="mvt-app-version" content="([^"]+)"\/>/)[1];
+ assert.equal(html.split('Version '+version+'</span>').length-1,2);
+ assert.equal(html.split('onclick="forceAppReload();"').length-1,2);
+ const start=html.indexOf('function forceAppReload(){'),end=html.indexOf('// Un chargement complet',start);
+ let destination='';
+ const reload=new Function('window',html.slice(start,end)+'\nreturn forceAppReload;')({location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{destination=v;}}});
+ reload();
+ assert.ok(new URL(destination).searchParams.has('mvt_refresh'));
+ assert.equal(new URL(destination).searchParams.get('other'),'1');
+ console.log('Visible version and unconditional manual reload verified.');
+}
