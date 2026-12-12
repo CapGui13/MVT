@@ -462,7 +462,7 @@ html.mvt-ios-standalone::before{content:"";position:fixed;top:0;left:0;right:0;h
     </div>
     <div class="options-list" id="tournoi-list"></div>
     <button class="btn-go" style="margin-top:.5rem;background:var(--bg3);color:var(--text2);font-size:13px" onclick="
-      try{localStorage.removeItem('bridge_update_check');}catch(e){}
+      void checkForUpdate(true);
       initTournoi();
     ">↺ Rafraîchir la liste</button>
     <button style="display:block;width:100%;margin-top:.3rem;padding:8px;border:none;background:none;color:var(--text2);font-size:13px;cursor:pointer;font-family:inherit;opacity:.6;text-decoration:none" onclick="lancerTournoiSansDonnes()">Continuer sans donnes →</button>
@@ -2593,7 +2593,6 @@ async function _initTournoiInner(token,valid){
     warmVisibleSessions([...list.children].map(node=>node.dataset.fname),list);
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,false);
     writeTournoiCache(snapshot);
-    void checkForUpdate();
   }catch(e){
     if(!valid())return;
     if(cached){
@@ -2701,52 +2700,58 @@ try{
   }
 }catch(e){}
 
-// Vérification de mise à jour via GitHub API
-async function checkForUpdate(){
-  try{
-    if(!hasValidGhToken()) return;
-    const {owner:user, repo}=getAppGhContext();
-    const file='index.html';
-    const token=(localStorage.getItem('gh_token')||'').trim();
-
-    const CACHE_KEY='bridge_update_check';
-    const CACHE_TTL=60*60*1000;
-    let cached=null;
-    try{ cached=JSON.parse(localStorage.getItem(CACHE_KEY)||'null'); }catch(e){}
-
-    // Cette vérification concerne uniquement l'application publique MVT.
-    // Elle est volontairement indépendante du SHA du dépôt privé MVT-Private.
-    if(cached && Date.now()-cached.ts < CACHE_TTL) return;
-
-    const res=await fetch(`https://api.github.com/repos/${user}/${repo}/commits?path=${file}&per_page=1`,
-      {headers:{Accept:'application/vnd.github.v3+json',Authorization:`token ${token}`}});
-    if(!res.ok) return;
-    const data=await res.json();
-    if(!data.length) return;
-
-    const lastCommit=data[0].sha;
-    const storedCommit=localStorage.getItem('bridge_commit');
-    try{ localStorage.setItem(CACHE_KEY, JSON.stringify({ts:Date.now(), appCommit:lastCommit})); }catch(e){}
-
-    if(storedCommit && storedCommit!==lastCommit){
-      localStorage.setItem('bridge_commit', lastCommit);
-      if('caches' in window){
-        const keys=await caches.keys();
-        await Promise.all(keys.map(k=>caches.delete(k)));
+// Une vérification au vrai démarrage de la page, indépendante des séances privées.
+let appUpdateChecked=false,appUpdateRequest=null;
+function checkForUpdate(force=false){
+  if(appUpdateRequest)return appUpdateRequest;
+  if(appUpdateChecked&&!force)return Promise.resolve();
+  appUpdateChecked=true;
+  const task=(async()=>{
+    try{
+      const {owner:user,repo,onGithub}=getAppGhContext();
+      if(!onGithub)return;
+      // Le dépôt de l'application est public. Aucun token privé nécessaire.
+      const res=await fetch(`https://api.github.com/repos/${user}/${repo}/commits?path=index.html&per_page=1&t=${Date.now()}`,
+        {headers:{Accept:'application/vnd.github.v3+json'},cache:'no-store'});
+      if(!res.ok){appUpdateChecked=false;return;}
+      const data=await res.json(),lastCommit=data[0]?.sha;
+      if(!lastCommit){appUpdateChecked=false;return;}
+      const storedCommit=localStorage.getItem('bridge_commit');
+      try{localStorage.removeItem('bridge_update_check');}catch(e){}
+      if(storedCommit&&storedCommit!==lastCommit){
+        // Ne pas marquer une version comme installée tant que l'utilisateur
+        // n'a pas choisi de la charger.
+        showUpdateBanner(lastCommit);
+      }else if(!storedCommit){
+        localStorage.setItem('bridge_commit',lastCommit);
       }
-      showUpdateBanner();
-    } else {
-      localStorage.setItem('bridge_commit', lastCommit);
-    }
-  }catch(e){}
+    }catch(e){appUpdateChecked=false;}
+  })();
+  appUpdateRequest=task;
+  task.then(()=>{if(appUpdateRequest===task)appUpdateRequest=null;});
+  return task;
 }
 
-function showUpdateBanner(){
-  const banner=document.createElement('div');
+function showUpdateBanner(commit){
+  let banner=document.getElementById('mvt-update-banner');
+  if(banner){banner.dataset.commit=commit;return;}
+  banner=document.createElement('div');
+  banner.id='mvt-update-banner';
+  banner.dataset.commit=commit;
   banner.style.cssText='position:fixed;bottom:0;left:0;right:0;background:#1d4ed8;color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;z-index:999;font-family:inherit;padding-bottom:calc(14px + env(safe-area-inset-bottom))';
-  banner.innerHTML=`<span style="font-size:14px">🔄 Nouvelle version disponible</span><button onclick="location.reload(true)" style="background:#fff;color:#1d4ed8;border:none;border-radius:8px;padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer">Mettre à jour</button>`;
+  banner.innerHTML=`<span style="font-size:14px">🔄 Nouvelle version disponible</span><button type="button" style="background:#fff;color:#1d4ed8;border:none;border-radius:8px;padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer">Mettre à jour</button>`;
+  banner.querySelector('button').onclick=()=>{
+    try{localStorage.setItem('bridge_commit',banner.dataset.commit);}catch(e){}
+    // Nouvelle URL pour éviter de reprendre le document HTML en cache sur iOS.
+    const url=new URL(window.location.href);
+    url.searchParams.set('mvt_refresh',String(Date.now()));
+    window.location.replace(url.href);
+  };
   document.body.appendChild(banner);
 }
+
+// Un chargement complet = une vérification, même si les séances sont indisponibles.
+void checkForUpdate();
 
 setSens('NS');
 updatePublicOptions();

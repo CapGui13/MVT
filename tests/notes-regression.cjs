@@ -504,3 +504,37 @@ assert.ok(html.includes('html.mvt-ios-standalone body>.wrap{padding-top:0;}'));
 assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{padding-top:0;}'));
 assert.ok(html.includes('.wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}'));
 console.log('iOS decorative top spacing removed; minimum inset 20px, larger insets retained.');
+
+
+// Update detection is per full document startup, never throttled by a persisted TTL.
+{
+ const start=html.indexOf('// Une vérification au vrai démarrage de la page');
+ const end=html.indexOf('// Un chargement complet = une vérification',start);
+ assert.ok(start>=0&&end>start);
+ const source=html.slice(start,end);
+ const create=new Function('fetch','localStorage','document','window','getAppGhContext',
+  source+'\nreturn {checkForUpdate};');
+ const storage=new Map([['bridge_commit','old'],['bridge_update_check',JSON.stringify({ts:Date.now(),appCommit:'old'})]]);
+ const ls={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+ let requests=0,banner=null,replaced='';
+ const btn={};
+ const doc={getElementById:()=>banner,createElement:()=>({dataset:{},style:{},querySelector:()=>btn}),body:{appendChild:b=>{banner=b;}}};
+ const win={location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{replaced=v;}}};
+ const fetcher=async(url,opt)=>{requests++;assert.equal(opt.cache,'no-store');assert.ok(url.includes('path=index.html'));assert.equal(opt.headers.Authorization,undefined);return {ok:true,json:async()=>[{sha:'new'}]};};
+ (async()=>{
+  const a=create(fetcher,ls,doc,win,()=>({owner:'capgui13',repo:'MVT',onGithub:true}));
+  await Promise.all([a.checkForUpdate(),a.checkForUpdate()]);
+  assert.equal(requests,1);
+  assert.equal(storage.get('bridge_commit'),'old','Do not acknowledge on detection');
+  assert.equal(banner.dataset.commit,'new');
+  await a.checkForUpdate();assert.equal(requests,1,'No repeated checks during use');
+  const b=create(fetcher,ls,doc,win,()=>({owner:'capgui13',repo:'MVT',onGithub:true}));
+  await b.checkForUpdate();assert.equal(requests,2,'Each new document checks even with same localStorage');
+  btn.onclick();assert.equal(storage.get('bridge_commit'),'new');
+  assert.ok(new URL(replaced).searchParams.has('mvt_refresh'));
+  assert.equal(new URL(replaced).searchParams.get('other'),'1');
+  console.log('Update check: fresh startup, deduplication, explicit reload and cache bust passed.');
+ })().catch(e=>{console.error(e);process.exitCode=1;});
+ assert.ok(!html.includes('const CACHE_TTL=60*60*1000'));
+ assert.ok(html.includes('void checkForUpdate();'));
+}
