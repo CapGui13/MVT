@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<script id="mvt-ios-safe-area-init">
+  // Apple standalone mode only: Safari tabs and Android/desktop are unchanged.
+  if(navigator.standalone===true)document.documentElement.classList.add('mvt-ios-standalone');
+</script>
 <meta name="apple-mobile-web-app-title" content="Mvt App"/>
 <meta name="theme-color" content="#111111"/>
 <link rel="manifest" href="./manifest.webmanifest"/>
@@ -400,6 +404,20 @@ html:has(#s-visu.active){overflow-anchor:none;}
   #s-visu .par63-note{min-width:0}
   #s-visu .par63-contract{letter-spacing:-.45px}
 }
+
+/* iOS installé : black-translucent superpose la barre d'état au contenu.
+   20px de secours pour iPhone 6 / ancien WebKit ; respecter un inset plus grand
+   quand il est exposé par le navigateur. Ne pas modifier le viewport existant. */
+html.mvt-ios-standalone{--mvt-safe-top:20px;}
+@supports (padding-top:max(20px,env(safe-area-inset-top,0px))){
+  html.mvt-ios-standalone{--mvt-safe-top:max(20px,env(safe-area-inset-top,0px));}
+}
+html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}
+html.mvt-ios-standalone #s-jeu.active{top:var(--mvt-safe-top);}
+html.mvt-ios-standalone #s-gen2 .par-topbar{top:var(--mvt-safe-top);}
+html.mvt-ios-standalone .par-toast{top:calc(var(--mvt-safe-top) + 12px);}
+/* Empêche aussi le texte défilant de traverser visuellement la barre d'état. */
+html.mvt-ios-standalone::before{content:"";position:fixed;top:0;left:0;right:0;height:var(--mvt-safe-top);background:var(--bg);z-index:1600;pointer-events:none;}
 </style>
 </head>
 <body>

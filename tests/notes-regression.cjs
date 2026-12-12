@@ -479,3 +479,22 @@ console.log('MVT competition player: single seat filtering passed.');
  })().catch(e=>{console.error(e);process.exitCode=1;});
  assert.ok(html.includes('html:has(#s-visu.active){overflow-anchor:none;}'));
 }
+
+// iOS installed web app: protect the top status bar without moving Safari tabs,
+// Android PWA or desktop. The fixed game and sticky editor need the same inset.
+{
+ const source=html.match(/<script id="mvt-ios-safe-area-init">([\s\S]*?)<\/script>/);
+ assert.ok(source,'Missing standalone initialization');
+ const init=new Function('navigator','document',source[1]);
+ for(const [nav,expected] of [[{standalone:true},['mvt-ios-standalone']],[{standalone:false},[]],[{},[]]]){
+  const classes=[];init(nav,{documentElement:{classList:{add:x=>classes.push(x)}}});
+  assert.deepEqual(classes,expected);
+ }
+ assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:20px;}'),'Legacy Safari fallback');
+ assert.ok(html.includes('--mvt-safe-top:max(20px,env(safe-area-inset-top,0px))'));
+ assert.ok(html.includes('html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}'));
+ assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{top:var(--mvt-safe-top);}'));
+ assert.ok(html.includes('html.mvt-ios-standalone #s-gen2 .par-topbar{top:var(--mvt-safe-top);}'));
+ assert.ok(html.includes('html.mvt-ios-standalone::before{'));
+ console.log('iOS standalone safe area: legacy fallback, mode isolation, fixed/sticky headers passed.');
+}
