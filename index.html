@@ -909,7 +909,7 @@ function updateCompetitionSeatPicker(){
   const active=donnesData.competition===true;
   const howell=['classique','heredia','interwoven'].includes(mode);
   document.getElementById('field-seat').style.display=active&&!howell?'':'none';
-  document.getElementById('field-howell-seats').style.display=active&&howell?'':'none';
+  document.getElementById('field-howell-seats').style.display=active&&howell&&!(mode==='interwoven'&&interwoven22Available(donnesData))?'':'none';
   if(!active)return;
   if(howell){styleHowellSeats('howell-seat-',competitionHowellSeats);return;}
   const seats=seatsForSide(sens);
@@ -1263,6 +1263,15 @@ function interwoven22Plan(pair,data){
     });
   }
   return lines.join('\n');
+}
+// Both BWS sections have identical table/side/board assignments after removing
+// the section-specific pair-number offset. No section or pair ID is needed.
+function interwoven22FromStart(table,side,data){
+  if(!Number.isInteger(table)||table<1||table>12||!['NS','EO'].includes(side))throw Error('Choisissez une table de 1 à 12 et votre sens de départ.');
+  const pair=INTERWOVEN_22_FIRST[table-1][side==='NS'?0:1];
+  const itinerary=parseInterwovenPlan(interwoven22Plan(pair,data),pair,data)
+    .map(pos=>({...pos,table:pos.table.replace(/^A/,''),opponent:null}));
+  return {pair,itinerary};
 }
 function parseInterwovenPlan(raw,pair,data){
   if(data?.competition!==true)throw Error('Réservé aux séances de compétition.');
@@ -2200,12 +2209,13 @@ function selectMouvement(g){
 function applyConfig(mv,tables,tours,dpt,nbPaires){
   if(mv==='interwoven'&&!interwovenAvailable(nbPaires,donnesData))return;
   const planField=document.getElementById('field-interwoven-plan');
-  planField.style.display=mv==='interwoven'?'':'none';
+  const autoInterwoven=mv==='interwoven'&&interwoven22Available(donnesData);
+  planField.style.display=mv==='interwoven'&&!autoInterwoven?'':'none';
   if(mv==='interwoven'){
     document.getElementById('f-interwoven-plan').value='';
     document.getElementById('f-interwoven-file').value='';
     document.getElementById('interwoven-plan-info').textContent=interwoven22Available(donnesData)
-      ?'Plan 22 donnes intégré (11 positions). Saisissez votre numéro de paire complet : 101–112 ou 201–212 (section A), 301–312 ou 401–412 (section B). Laissez le plan ci-dessous vide pour utiliser le mouvement intégré.'
+      ?'Plan 22 donnes intégré (11 positions) : choisissez votre table et votre sens de départ.'
       :'Cette séance ne correspond pas au plan intégré de 22 donnes : importez le plan exact.';
     err('e-interwoven-plan',0);
   }
@@ -2214,10 +2224,11 @@ function applyConfig(mv,tables,tours,dpt,nbPaires){
   document.getElementById('f-tables').value=tables;
   document.getElementById('f-tours').value=tours;
   document.getElementById('f-dpt').value=dpt;
-  document.getElementById('field-paire-howell').style.display=isHowell?'':'none';
+  document.getElementById('field-paire-howell').style.display=isHowell&&!autoInterwoven?'':'none';
   const competition=donnesData.competition===true;
-  document.getElementById('field-sens').style.display=isHowell?'none':'';
-  document.getElementById('field-table').style.display=isHowell?'none':'';
+  document.getElementById('field-sens').style.display=isHowell&&!autoInterwoven?'none':'';
+  document.getElementById('field-table').style.display=isHowell&&!autoInterwoven?'none':'';
+  if(autoInterwoven){document.getElementById('f-table').value='';err('e-table',0);}
   // Champ relais : uniquement Mitchell/Guéridon avec nombre impair de paires
   const impair=!isHowell&&mv!=='guerid'&&(nbPaires%2!==0);
   document.getElementById('field-relais').style.display=impair?'':'none';
@@ -2345,19 +2356,29 @@ function start(){
   const isHowell=['classique','heredia','interwoven'].includes(mode);
   const N=int('f-tables'),R=int('f-tours'),D=int('f-dpt');
   const competition=donnesData.competition===true;
+  const autoInterwoven=mode==='interwoven'&&interwoven22Available(donnesData);
   if(competition){
-    if(isHowell){if(!validHowellSeats(competitionHowellSeats)){err('e-howell-seats',1);return;}}
+    if(isHowell){if(!autoInterwoven&&!validHowellSeats(competitionHowellSeats)){err('e-howell-seats',1);return;}}
     else if(!seatsForSide(sens).includes(competitionSeat)){err('e-seat',1);return;}
   }
   if(mode==='interwoven'){
     if(!interwovenAvailable(window._nbPairesHowell,donnesData))return;
-    try{
-      const P=Number(document.getElementById('f-paire-howell').value);
-      const raw=document.getElementById('f-interwoven-plan').value.trim();
-      const itinerary=parseInterwovenPlan(raw||interwoven22Plan(P,donnesData),P,donnesData);
-      cfg={N:12,R:itinerary.length,D:itinerary[0].boards.length,mode,paireHowell:P,nbPaires:24,itinerary};
-      sim=[];err('e-interwoven-plan',0);err('e-paire-howell',0);
-    }catch(e){document.getElementById('e-interwoven-plan').textContent=e.message;err('e-interwoven-plan',1);return;}
+    if(autoInterwoven){
+      try{
+        const T=Number(document.getElementById('f-table').value);
+        const {itinerary}=interwoven22FromStart(T,sens,donnesData);
+        cfg={T,N:12,R:11,D:2,mode,sens,nbPaires:24,itinerary,interwovenStart:true};
+        sim=[];err('e-table',0);
+      }catch(e){document.getElementById('e-table').textContent=e.message;err('e-table',1);return;}
+    }else{
+      try{
+        const P=Number(document.getElementById('f-paire-howell').value);
+        const raw=document.getElementById('f-interwoven-plan').value.trim();
+        const itinerary=parseInterwovenPlan(raw,P,donnesData);
+        cfg={N:12,R:itinerary.length,D:itinerary[0].boards.length,mode,paireHowell:P,nbPaires:24,itinerary};
+        sim=[];err('e-interwoven-plan',0);err('e-paire-howell',0);
+      }catch(e){document.getElementById('e-interwoven-plan').textContent=e.message;err('e-interwoven-plan',1);return;}
+    }
   }else if(isHowell){
     const P=int('f-paire-howell');
     const nbP=window._nbPairesHowell||N*2;
@@ -2406,7 +2427,7 @@ function render(){
     document.getElementById('d-table').textContent=pos.table;
     mySens=pos.side;donnes=pos.boards;
     document.getElementById('d-sens').textContent=pos.side==='NS'?'N / S':'E / O';
-    document.getElementById('d-mode').textContent='Howell Interwoven · paire '+cfg.paireHowell+(pos.opponent?' / '+pos.opponent:'');
+    document.getElementById('d-mode').textContent=cfg.interwovenStart?'Howell Interwoven':'Howell Interwoven · paire '+cfg.paireHowell+(pos.opponent?' / '+pos.opponent:'');
   }else if(isHowell){
     document.getElementById('d-label-table').textContent='Paire';
     document.getElementById('d-label-sens').textContent='Sens';
