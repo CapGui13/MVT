@@ -556,3 +556,30 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
 assert.ok(html.includes("if(to!=='s-visu'&&document.documentElement&&document.documentElement.classList.contains('mvt-ios-standalone'))window.scrollTo(0,0);"));
 assert.ok(html.includes("getComputedStyle(document.body).paddingTop"));
 console.log('iOS opening scroll reset and actual padding diagnostic present.');
+
+
+// Competition-only Interwoven import. Synthetic fixtures exercise validation;
+// they are NOT a real tournament movement and must never be published as one.
+{
+ const start=html.indexOf('function interwovenAvailable('),end=html.indexOf('function readInterwovenFile(',start);
+ const api=new Function(html.slice(start,end)+'\nreturn {interwovenAvailable,parseInterwovenPlan};')();
+ const data={competition:true,1:{},2:{},3:{},4:{}};
+ assert.equal(api.interwovenAvailable(24,data),true);
+ assert.equal(api.interwovenAvailable(24,{competition:false}),false);
+ assert.equal(api.interwovenAvailable(22,data),false);
+ const p=api.parseInterwovenPlan('Tour;Table;Sens;Donnes\n1;A1;NS;1-2\n2;A2;EO;3-4',101,data);
+ assert.deepEqual(p,[{round:1,table:'A1',side:'NS',opponent:null,boards:[1,2]},{round:2,table:'A2',side:'EO',opponent:null,boards:[3,4]}]);
+ assert.throws(()=>api.parseInterwovenPlan('1;A1;NS;1-2\n2;A2;EO;2-3',101,data),/répétée/);
+ assert.throws(()=>api.parseInterwovenPlan('1;A1;NS;1-2\n3;A2;EO;3-4',101,data),/incomplets/);
+ assert.throws(()=>api.parseInterwovenPlan('1;A1;NS;1-2\n2;A2;EO;3-4',101,{...data,competition:false}),/compétition/);
+ const grid=[];
+ for(let r=1;r<=2;r++)for(let i=0;i<12;i++)grid.push([r,i+1,101+i,301+(i+r-1)%12,r===1?'1-2':'3-4'].join(';'));
+ const full=api.parseInterwovenPlan(grid.join('\n'),301,data);
+ assert.equal(full[0].table,'1');assert.equal(full[1].table,'12');
+ assert.equal(full[1].opponent,112);assert.equal(full[1].side,'EO');
+ assert.throws(()=>api.parseInterwovenPlan(grid.slice(0,-1).join('\n'),301,data),/exactement/);
+ assert.throws(()=>api.parseInterwovenPlan(grid.join('\n'),999,data),/figurer/);
+ assert.ok(html.slice(html.indexOf('function updateOptions(){'),html.indexOf('function renderPublicOption')).includes('interwovenAvailable(p,donnesData)'));
+ assert.ok(!html.slice(html.indexOf('function updatePublicOptions(){'),html.indexOf('function selectMouvement')).includes('interwoven'));
+ console.log('Interwoven: competition-only gating, exact section/personal plan, pair IDs, rounds and board validation passed.');
+}
