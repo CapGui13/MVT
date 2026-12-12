@@ -490,7 +490,8 @@ console.log('MVT competition player: single seat filtering passed.');
   const classes=[];init(nav,{documentElement:{classList:{add:x=>classes.push(x)}}});
   assert.deepEqual(classes,expected);
  }
- assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:20px;}'),'Legacy Safari fallback');
+ assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:10px;}'),'Compact iOS fallback');
+ assert.ok(html.includes('@media (min-device-height:668px), (min-device-width:668px){\n  html.mvt-ios-standalone{--mvt-safe-top:20px;}'),'Larger devices retain protection');
  assert.ok(html.includes('--mvt-safe-top:max(20px,env(safe-area-inset-top,0px))'));
  assert.ok(html.includes('html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}'));
  assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{top:var(--mvt-safe-top);}'));
@@ -499,8 +500,8 @@ console.log('MVT competition player: single seat filtering passed.');
  console.log('iOS standalone safe area: legacy fallback, mode isolation, fixed/sticky headers passed.');
 }
 
-// Keep the full iOS status-bar protection; only compact the original 24px spacing.
-assert.ok(html.includes('html.mvt-ios-standalone body>.wrap{padding-top:4px;}'));
-assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{padding-top:4px;}'));
+// Remove decorative spacing; compact devices use the requested 10px inset.
+assert.ok(html.includes('html.mvt-ios-standalone body>.wrap{padding-top:0;}'));
+assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{padding-top:0;}'));
 assert.ok(html.includes('.wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}'));
-console.log('iOS top spacing compacted by 20px; safe-area and other modes unchanged.');
+console.log('iOS decorative top spacing removed; compact inset 10px, larger devices unchanged.');

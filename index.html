@@ -405,17 +405,19 @@ html:has(#s-visu.active){overflow-anchor:none;}
   #s-visu .par63-contract{letter-spacing:-.45px}
 }
 
-/* iOS installé : black-translucent superpose la barre d'état au contenu.
-   20px de secours pour iPhone 6 / ancien WebKit ; respecter un inset plus grand
-   quand il est exposé par le navigateur. Ne pas modifier le viewport existant. */
-html.mvt-ios-standalone{--mvt-safe-top:20px;}
-@supports (padding-top:max(20px,env(safe-area-inset-top,0px))){
-  html.mvt-ios-standalone{--mvt-safe-top:max(20px,env(safe-area-inset-top,0px));}
+/* iOS installé : marge de 10px sur les petits écrans (iPhone 6).
+   Les grands écrans conservent leur protection précédente, notamment les encoches. */
+html.mvt-ios-standalone{--mvt-safe-top:10px;}
+@media (min-device-height:668px), (min-device-width:668px){
+  html.mvt-ios-standalone{--mvt-safe-top:20px;}
+  @supports (padding-top:max(20px,env(safe-area-inset-top,0px))){
+    html.mvt-ios-standalone{--mvt-safe-top:max(20px,env(safe-area-inset-top,0px));}
+  }
 }
 html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}
-/* Récupérer 20px de l'espacement décoratif existant, sans réduire la zone protégée. */
-html.mvt-ios-standalone body>.wrap{padding-top:4px;}
-html.mvt-ios-standalone #s-jeu.active{padding-top:4px;}
+/* Pas d'espacement décoratif supplémentaire en mode app iOS. */
+html.mvt-ios-standalone body>.wrap{padding-top:0;}
+html.mvt-ios-standalone #s-jeu.active{padding-top:0;}
 html.mvt-ios-standalone #s-jeu.active{top:var(--mvt-safe-top);}
 html.mvt-ios-standalone #s-gen2 .par-topbar{top:var(--mvt-safe-top);}
 html.mvt-ios-standalone .par-toast{top:calc(var(--mvt-safe-top) + 12px);}
