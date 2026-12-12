@@ -490,8 +490,8 @@ console.log('MVT competition player: single seat filtering passed.');
   const classes=[];init(nav,{documentElement:{classList:{add:x=>classes.push(x)}}},{matchMedia:()=>({matches:displayMode})});
   assert.deepEqual(classes,expected);
  }
- assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:30px;}'),'iOS status-bar protection after reported clipping');
- assert.ok(html.includes('--mvt-safe-top:max(30px,env(safe-area-inset-top,0px))'));
+ assert.ok(html.includes('html.mvt-ios-standalone{--mvt-safe-top:15px;}'),'Requested iOS minimum inset');
+ assert.ok(html.includes('--mvt-safe-top:max(15px,env(safe-area-inset-top,0px))'));
  assert.ok(html.includes('html.mvt-ios-standalone body{padding-top:var(--mvt-safe-top);}'));
  assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{top:var(--mvt-safe-top);}'));
  assert.ok(html.includes('html.mvt-ios-standalone #s-gen2 .par-topbar{top:var(--mvt-safe-top);}'));
@@ -503,7 +503,7 @@ console.log('MVT competition player: single seat filtering passed.');
 assert.ok(html.includes('html.mvt-ios-standalone body>.wrap{padding-top:0;}'));
 assert.ok(html.includes('html.mvt-ios-standalone #s-jeu.active{padding-top:0;}'));
 assert.ok(html.includes('.wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}'));
-console.log('iOS decorative top spacing removed; minimum inset 30px, larger insets retained.');
+console.log('iOS decorative top spacing removed; minimum inset 15px, larger insets retained.');
 
 
 // Update detection is per full document startup, never throttled by a persisted TTL.
