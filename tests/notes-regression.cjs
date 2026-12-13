@@ -562,11 +562,23 @@ console.log('iOS opening scroll reset and actual padding diagnostic present.');
 // they are NOT a real tournament movement and must never be published as one.
 {
  const start=html.indexOf('function interwovenAvailable('),end=html.indexOf('function readInterwovenFile(',start);
- const api=new Function(html.slice(start,end)+'\nreturn {interwovenAvailable,parseInterwovenPlan};')();
+ const api=new Function(html.slice(start,end)+'\nreturn {interwovenAvailable,parseInterwovenPlan,interwoven22Available,interwoven22FromStart};')();
  const data={competition:true,1:{},2:{},3:{},4:{}};
  assert.equal(api.interwovenAvailable(24,data),true);
  assert.equal(api.interwovenAvailable(24,{competition:false}),false);
  assert.equal(api.interwovenAvailable(22,data),false);
+ const withExtras={competition:true,...Object.fromEntries(Array.from({length:32},(_,i)=>[i+1,{}]))};
+ assert.equal(api.interwoven22Available(withExtras),true);
+ const missing={...withExtras};delete missing[22];
+ assert.equal(api.interwoven22Available(missing),false);
+ assert.equal(api.interwoven22Available({...withExtras,competition:false}),false);
+ for(let t=1;t<=12;t++)for(const side of ['NS','EO']){
+   const {itinerary}=api.interwoven22FromStart(t,side,withExtras);
+   assert.equal(itinerary.length,11);
+   assert.equal(itinerary[0].table,String(t));
+   assert.equal(itinerary[0].side,side);
+   assert.deepEqual([...new Set(itinerary.flatMap(p=>p.boards))].sort((a,b)=>a-b),Array.from({length:22},(_,i)=>i+1));
+ }
  const p=api.parseInterwovenPlan('Tour;Table;Sens;Donnes\n1;A1;NS;1-2\n2;A2;EO;3-4',101,data);
  assert.deepEqual(p,[{round:1,table:'A1',side:'NS',opponent:null,boards:[1,2]},{round:2,table:'A2',side:'EO',opponent:null,boards:[3,4]}]);
  assert.throws(()=>api.parseInterwovenPlan('1;A1;NS;1-2\n2;A2;EO;2-3',101,data),/répétée/);
