@@ -381,7 +381,7 @@ console.log('MVT competition notes: independent fields and explicit empty notes 
 // Player view shows exactly the selected seat, including an explicit blank.
 const seatStart=html.indexOf('const SEAT_NAMES='),seatEnd=html.indexOf('function updateCompetitionSeatPicker',seatStart);
 const seatNoteStart=html.indexOf('function formatSeatNote('),seatNoteEnd=html.indexOf('function formatChipNote(',seatNoteStart);
-const seatApi=new Function(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(seatStart,seatEnd)+'\n'+html.slice(seatNoteStart,seatNoteEnd)+'\n'+html.slice(noteStart,html.indexOf('function renderNoteCombined',noteStart))+'\nreturn {seatForRound,formatSeatNote,validHowellSeats};')();
+const seatApi=new Function(html.slice(sessionStart,sessionEnd)+'\n'+html.slice(seatStart,seatEnd)+'\n'+html.slice(seatNoteStart,seatNoteEnd)+'\n'+html.slice(html.indexOf('function formatBridgeNoteHTML('),html.indexOf('function bridgeNoteRawAttribute('))+'\n'+html.slice(noteStart,html.indexOf('function renderNoteCombined',noteStart))+'\nreturn {seatForRound,formatSeatNote,validHowellSeats};')();
 const seatRow={noteNs:'legacy NS',noteEo:'legacy EO',noteN:'only North',noteS:'',noteE:'only East',noteO:'only West'};
 assert.equal(seatApi.formatSeatNote(seatRow,'S'),'');
 assert.match(seatApi.formatSeatNote(seatRow,'N'),/only North/);
