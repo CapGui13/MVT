@@ -153,10 +153,11 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    const key=cacheKey(ctx);
    if(current&&current.key===key&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
    cancel();const n=++serial;
-   if(validated.has(key)){const index=validated.get(key);remember(key,index);current={key,deals:ctx.deals,rows:ctx.rows,index,state:'ready'};draw(ctx,index,'ready');return;}
+   if(validated.has(key)){const perf=globalThis.MVTPerf?.begin('Rapport de levées en cache');globalThis.MVTPerf?.cache('Levées','hit');const index=validated.get(key);remember(key,index);current={key,deals:ctx.deals,rows:ctx.rows,index,state:'ready'};draw(ctx,index,'ready');globalThis.MVTPerf?.finish(perf);return;}
+   const perf=globalThis.MVTPerf?.begin('Rapport de levées réseau');globalThis.MVTPerf?.cache('Levées','miss');
    const ac=new AbortController();request=ac;current={key,deals:ctx.deals,rows:ctx.rows,index:null,state:'loading'};draw(ctx,null,'loading');
    const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&cacheKey(live)===key&&live.deals===ctx.deals&&live.rows===ctx.rows?live:null;};
-   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;const index=verify(data,ctx.sha,ctx.deals,ctx);remember(key,index);current.index=index;current.state='ready';draw(live,index,'ready');}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');}).finally(()=>{if(request===ac)request=null;});
+   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;const index=verify(data,ctx.sha,ctx.deals,ctx);remember(key,index);current.index=index;current.state='ready';draw(live,index,'ready');globalThis.MVTPerf?.finish(perf);}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');globalThis.MVTPerf?.fail(perf);}).finally(()=>{if(request===ac)request=null;});
   }
   return {update,refresh(){if(current)validated.delete(current.key);current=null;update();},clear};
  }
