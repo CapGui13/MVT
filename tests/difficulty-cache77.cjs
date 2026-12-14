@@ -17,10 +17,11 @@ const store=create(async(name,s,old,signal)=>{calls++;if(deferred)return deferre
  deferred=null;mode='ok';for(let i=0;i<10;i++)await store.read('s'+i,'b');assert.equal(store.peek('s0','b'),null);assert.ok(store.peek('s9','b'));
  store.forget('s9');assert.equal(store.peek('s9','b'),null);
  // Separate camps, stable rows on refresh, no diagnostic panel or clickable note.
- class El{constructor(){this.children=[];this.dataset={};this.attrs={};this.style={};this.hidden=true;this.textContent='';}append(...els){this.children.push(...els)}replaceChildren(){this.children=[]}setAttribute(k,v){this.attrs[k]=v}getAttribute(k){return this.attrs[k]}}
+ class El{constructor(){this.children=[];this.dataset={};this.attrs={};this.style={setProperty(k,v){this[k]=v;}};this.hidden=true;this.textContent='';}append(...els){this.children.push(...els)}replaceChildren(){this.children=[]}setAttribute(k,v){this.attrs[k]=v}getAttribute(k){return this.attrs[k]}}
  const doc={createElement:()=>new El()};
  const s=h.indexOf('/* V56 —'),e=h.indexOf('async function openVisu',s);
- const api=new Function('document',h.slice(s,e)+'\nreturn MVTPar63;')(doc);
+ const helpers=h.slice(h.indexOf('function escapeHtml(s)'),h.indexOf('function renderNoteCombined('))+h.slice(h.indexOf('function ffbListContractHTML('),h.indexOf('function ffbListRestoreValue('));
+ const api=new Function('document',helpers+h.slice(s,e)+'\nreturn MVTPar63;')(doc);
  const tile=new El(),root={querySelector:s=>s==='#par63-tile'?tile:null};
  const d={Deal:'test',_difficultyDD:{'N:C':12,'S:C':12,'N:NT':10,'S:NT':10,'E:S':9,'W:S':9}};
  const row={ns:'6T ; 4SA',eo:'6Px-3'};
@@ -31,8 +32,8 @@ const store=create(async(name,s,old,signal)=>{calls++;if(deferred)return deferre
  assert.deepEqual(tile.children.map(x=>x.dataset.side),['NS','EO']);
  assert.deepEqual(tile.children.map(x=>x.children.length),[3,2]);
  assert.deepEqual(tile.children.map(x=>x.children[0].textContent),['NS','EO']);
- assert.deepEqual(tile.children[0].children.slice(1).map(x=>x.children[0].textContent),['6T','4SA']);
- assert.equal(tile.children[1].children[1].children[0].textContent,'6Px-3');
+ assert.deepEqual(tile.children[0].children.slice(1).map(x=>x.children[0].innerHTML),['6<span class="vcc">♣</span>','4 SA']);
+ assert.equal(tile.children[1].children[1].children[0].innerHTML,'6<span class="vcs">♠</span>x-3');
  assert.equal(tile.children[0].children[1].children[1].textContent,'—');
  const ns=tile.children[0],eo=tile.children[1],line=ns.children[1],note=line.children[1];
  api.mount(root,d,c2,row,'ok');assert.equal(tile.children[0],ns);assert.equal(tile.children[1],eo);assert.equal(ns.children[1],line);assert.equal(line.children[1],note);assert.equal(note.textContent,'10/10');
