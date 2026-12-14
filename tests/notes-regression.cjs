@@ -620,3 +620,15 @@ console.log('iOS opening scroll reset and actual padding diagnostic present.');
  assert.ok(!html.includes('id="mvt-s-note-dialog"'));
  console.log('MVT-S large-text toggle: scope, persistence and removal of magnifier passed.');
 }
+
+// French suit letters in free-text comments, without modifying the stored notes.
+{
+ const s=html.indexOf('function formatBridgeNoteHTML('),e=html.indexOf('function bridgeNoteRawAttribute(',s);
+ const esc=(v)=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+ const format=new Function('escapeHtml',html.slice(s,e)+'\nreturn formatBridgeNoteHTML;')(esc);
+ const visible=v=>format(v).replace(/<\/?span[^>]*>/g,'').replace(/\uFE0E/g,'');
+ for(const [raw,expected] of [["duquer 1x à K, puis rejouer T","duquer 1x à ♦, puis rejouer ♣"],["Entamer K","Entamer ♦"],["Entamer P contre 3SA","Entamer ♠ contre 3SA"],["Annoncer SA, entame C file, impasser XT d'Ouest","Annoncer SA, entame ♥ file, impasser X♣ d'Ouest"],["Dire 1P, couper 1x à T","Dire 1♠, couper 1x à ♣"],["Répondre 1K et réveiller à 2T","Répondre 1♦ et réveiller à 2♣"],["P C K T / (T), K.","♠ ♥ ♦ ♣ / (♣), ♦."],["ART RAP DAT VAT ARC, contre, communication, couleur, Nord, 3SA, p","ART RAP DAT VAT ARC, contre, communication, couleur, Nord, 3SA, p"],["AP RDT 10K ♣♥","A♠ RD♣ 10♦ ♣♥"],["<b>T</b> & K","&lt;b&gt;♣&lt;/b&gt; &amp; ♦"]])assert.equal(visible(raw),expected,raw);
+ assert.match(format('T K C P'),/mvt-note-suit-t.*mvt-note-suit-k.*mvt-note-suit-c.*mvt-note-suit-p/);
+ assert.equal(format('♣').match(/mvt-note-suit-t/g).length,1);
+ console.log('Free-text suit formatting: isolated letters, opening bids, XT, escaping and preserved words passed.');
+}
