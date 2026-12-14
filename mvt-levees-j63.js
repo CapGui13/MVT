@@ -185,7 +185,15 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    const sel=node('select');sel.setAttribute('aria-label','Répartition observée');sel.style.cssText='width:100%;margin:6px 0;';const defaultOption=node('option','Plan du mode choisi');defaultOption.value='';sel.append(defaultOption);for(let i=0;i<r.profiles.length;i++){const o=node('option','Répartition '+(i+1));o.value=String(i);sel.append(o);}sel.value=profile===null?'':String(profile);sel.onchange=()=>{controlsOpen=controls.open;profile=sel.value===''?null:+sel.value;lead=null;draw(ctx,index,state);};controls.append(sel);
    const lp=node('select');lp.setAttribute('aria-label','Entame optimale DDS');lp.style.cssText='width:100%;margin:6px 0;';const any=node('option','Toutes les entames documentées');any.value='';lp.append(any);for(const card of r.j62.optimalOpeningCards){const o=node('option',({K:'R',Q:'D',J:'V',T:'10'}[card[1]]||card[1])+suits['SHDC'.indexOf(card[0])]);o.value=card;lp.append(o);}lp.value=lead||'';lp.onchange=()=>{controlsOpen=controls.open;lead=lp.value||null;draw(ctx,index,state);};controls.append(lp);
    const advice=root.MVTJ62.openingAdvice(r);let warning=null;if(advice.text){
-    warning=node('div',advice.text);warning.className='mvt-opening-advice';warning.style.cssText='margin-top:5px;font-size:12px;font-weight:650;line-height:1.35;overflow-wrap:anywhere;color:var(--eo,#b91c1c);';warning.title='À double-mort, pour préserver les levées du PAR. Indépendant de la répartition sélectionnée.';warning.setAttribute('aria-label',advice.text+' — pour préserver les levées du PAR à double-mort');
+    warning=node('div');warning.className='mvt-opening-advice';
+    // Colorer les symboles seuls, sans changer le texte ni la classification DDS.
+    const suitClasses={'♠':'p','♥':'c','♦':'k','♣':'t'};
+    for(const part of advice.text.split(/([♠♥♦♣])[\uFE0E\uFE0F]?/g)){
+      if(!part)continue;
+      if(Object.hasOwn(suitClasses,part)){
+        const glyph=node('span',part+'\uFE0E');glyph.className='mvt-note-suit-'+suitClasses[part];warning.append(glyph);
+      }else warning.append(document.createTextNode(part));
+    }warning.style.cssText='margin-top:5px;font-size:12px;font-weight:650;line-height:1.35;overflow-wrap:anywhere;color:var(--eo,#b91c1c);';warning.title='À double-mort, pour préserver les levées du PAR. Indépendant de la répartition sélectionnée.';warning.setAttribute('aria-label',advice.text+' — pour préserver les levées du PAR à double-mort');
     // Seule une carte unique parmi les 13 entames légales bénéficie de cet affichage.
     if(advice.kind==='card'&&advice.good.length===1&&advice.bad.length===12&&/^[SHDC][2-9TJQKA]$/.test(advice.good[0])){
       const card=advice.good[0],i='SHDC'.indexOf(card[0]),rank=({K:'R',Q:'D',J:'V',T:'10'})[card[1]]||card[1];
