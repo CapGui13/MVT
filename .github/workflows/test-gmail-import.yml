@@ -30,3 +30,4 @@ jobs:
       - run: node tests/performance38.cjs
       - run: node tests/robustness39.cjs
       - run: node tests/mobile40.cjs
+      - run: node tests/cleanup41.cjs

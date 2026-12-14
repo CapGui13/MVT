@@ -20,7 +20,7 @@ const context=vm.createContext({document,window:{matchMedia:()=>({matches:reduce
  fetch:async()=>deferred?await deferred:{ok:true,json:async()=>files},ghReadJsonFile:async (fname,ref,onVersion)=>{reads.push(fname);onVersion?.(files.find(f=>f.name===fname)?.sha||null);return {'1':{},'2':{},date:'x'};},getToken:()=>storage.get('gh_token')||'',setInterval(){},chargerTournoi(){}});
 vm.runInContext(html.slice(html.indexOf('function validSessionDate('),html.indexOf('function publicationBase(')),context);
 vm.runInContext(html.slice(html.indexOf('const sessionJsonCache='),html.indexOf('// Token GitHub :',html.indexOf('const sessionJsonCache='))),context);
-vm.runInContext(html.slice(html.indexOf('let _initRunning=false;'),html.indexOf('async function chargerTournoi(')),context);
+vm.runInContext(html.slice(html.indexOf('// Sélection et actualisation des tournois.'),html.indexOf('async function chargerTournoi(')),context);
 const file=(name,sha)=>({type:'file',name,sha});
 const a=file('donnes2027-01-01.json','a'),b=file('donnes2027-01-02.json','b'),c=file('donnes2027-01-03.json','c');
 (async()=>{

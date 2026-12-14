@@ -1,0 +1,24 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const h=fs.readFileSync('index.html','utf8'),lev=fs.readFileSync('mvt-levees-j63.js','utf8');
+assert.ok(!h.includes('function saveToken('));
+assert.ok(!h.includes('function showScreen('));
+assert.ok(!h.includes('_initRunning'));
+const a=h.indexOf('  let _genTokenValidateTimer=null;'),b=h.indexOf('  // Date',a);
+let next=0,validated=[],active=true;const timers=new Map();
+const inp={value:'first',valueAsNumber:0},status={innerHTML:''},win={};
+const doc={getElementById:id=>id==='gen-token-input'?inp:id==='gen-token-status'?status:{classList:{contains:()=>active}}};
+const run=new Function('window','document','setTimeout','clearTimeout','setAndValidateGhToken','genRenderTokenStatus','clearGhTokenAccess','toast',h.slice(a,b));
+run(win,doc,fn=>{timers.set(++next,fn);return next;},id=>timers.delete(id),async v=>{validated.push(v);},()=>{},()=>{},()=>{});
+(async()=>{
+ win.genOnTokenInput();assert.equal(timers.size,1);
+ inp.value='';win.genOnTokenInput();assert.equal(timers.size,0,'empty input cancels');
+ inp.value='second';win.genOnTokenInput();win.cancelGenTokenValidation();assert.equal(timers.size,0,'explicit cancellation');
+ inp.value='third';win.genOnTokenInput();active=false;const stale=[...timers.values()][0];timers.clear();await stale();assert.deepEqual(validated,[]);
+ active=true;inp.value='fourth';win.genOnTokenInput();const edit=[...timers.values()][0];timers.clear();await edit();assert.deepEqual(validated,['fourth']);
+ assert.ok(h.includes("if(current==='s-gen')window.cancelGenTokenValidation?.();"));
+ assert.ok(h.includes("delete tokenInput.dataset.full;tokenInput.value=''"));
+ assert.ok(lev.includes('c.clear();if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}'));
+ const css=h.slice(h.indexOf('<style>'),h.indexOf('</style>')).split('\n').filter(l=>/^html\.mvt-theme-ffb.*\{[^{}]*\}$/.test(l));assert.equal(new Set(css).size,css.length);
+ console.log('Cleanup: stale token debounce, hidden credentials, report timer and duplicate global rules passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

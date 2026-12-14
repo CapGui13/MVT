@@ -133,15 +133,15 @@ const lifecycle=vm.createContext({
  MutationObserver:class{constructor(fn){observerCallback=fn;}observe(node,opts){observed.push(node.id);}}
 });
 vm.runInContext(html.slice(html.indexOf('function gmailMonitorOnScreen('),html.indexOf('function gmailMonitorRows(')),lifecycle);
-vm.runInContext(html.slice(html.indexOf('function stopGmailMonitor('),html.indexOf('async function refreshGmailImport(')),lifecycle);
+vm.runInContext(html.slice(html.indexOf('function pauseGmailMonitor('),html.indexOf('async function refreshGmailImport(')),lifecycle);
 assert.deepEqual(observed,['s-tournoi','s-delete']);
 assert.equal(timers.size,0,'public has no polling');
 authorized=true;screen='s-tournoi';observerCallback();
 assert.equal(refreshes,1);assert.deepEqual([...timers.values()].map(t=>t.delay).sort((a,b)=>a-b),[1000,60000]);
 screen='s-delete';observerCallback();assert.equal(timers.size,2,'shared timers for home and settings');
 screen='s-tournoi';observerCallback();assert.equal(timers.size,2);
-doc.hidden=true;[...timers.values()].find(t=>t.delay===60000).fn();assert.equal(refreshes,1);
-doc.hidden=false;visibilityCallback();assert.equal(refreshes,2);
+doc.hidden=true;visibilityCallback();assert.equal(timers.size,0,'no background timers');assert.equal(refreshes,1);
+doc.hidden=false;visibilityCallback();assert.equal(refreshes,2);assert.equal(timers.size,2,'exactly one pair of timers resumes');
 screen='s-jeu';observerCallback();assert.equal(timers.size,0,'no polling while arbitrating');assert.equal(countdownNode.textContent,'');
 screen='s-tournoi';observerCallback();assert.equal(refreshes,3);assert.equal(timers.size,2);
 authorized=false;observerCallback();assert.equal(timers.size,0);

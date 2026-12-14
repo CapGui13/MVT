@@ -329,7 +329,7 @@ const pbnCache=new Function('hasValidGhToken','getToken','ghReadTextFile','visuP
 
 // Inline edits must not mutate the confirmed session after a failed write or navigation.
 const chipStart=html.indexOf('async function saveListeDonneChip(');
-const chipEnd=html.indexOf('function showScreen(',chipStart);
+const chipEnd=html.indexOf('// Un chargement ne peut plus',chipStart);
 let chipToken='t',chipValid=true,uploadResolve,renderCount=0,notices=[];
 const chipWindow={_donnesFichier:'a.json'};
 const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return null;}function recordSessionRevision(){}'+html.slice(sessionStart,sessionEnd)+'\n'+html.slice(html.indexOf('function ffbListRestoreValue('),html.indexOf('function renderFfbListeDonnes('))+'\n'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));

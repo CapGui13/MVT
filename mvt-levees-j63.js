@@ -235,9 +235,9 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    };if(controls.open)populateRanges();else controls.addEventListener('toggle',()=>{if(controls.isConnected&&controls.open)populateRanges();});
    host.append(panel);
   }
-  const c=controller({snapshot,load,draw,verify:validateReference});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>c.clear();
+  const c=controller({snapshot,load,draw,verify:validateReference});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>{c.clear();if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}chosen=null;profile=null;lead=null;last=null;controlsOpen=false;};
   const screen=document.getElementById('s-visu');if(screen)new MutationObserver(()=>{if(!screen.classList.contains('active'))c.update();}).observe(screen,{attributes:true,attributeFilter:['class']});
-  root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key==='gh_token_scope'||e.key===null){c.clear();c.update();}});
+  root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key==='gh_token_scope'||e.key===null){root.MVTLeveesJ63ClearCache();safeUpdate();}});
  }
  const exports={validate,controller,install,readRaw};if(typeof module==='object'&&module.exports)module.exports=exports;else{root.MVTLeveesJ41=exports;}
 })(globalThis);
