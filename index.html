@@ -2,20 +2,106 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
 <script id="mvt-ios-safe-area-init">
   // Apple standalone mode only: Safari tabs and Android/desktop are unchanged.
-  var appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent||'');
+  var appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
   var installed=navigator.standalone===true||(appleMobile&&typeof window.matchMedia==='function'&&window.matchMedia('(display-mode: standalone)').matches);
   if(installed)document.documentElement.classList.add('mvt-ios-standalone');
+</script>
+<script id="mvt-mobile-compat">
+(function(win,doc){
+  // Remplacer uniquement les API manquantes ; aucun changement sur les navigateurs récents.
+  if(typeof win.globalThis==='undefined')win.globalThis=win;
+  if(!Object.hasOwn)Object.hasOwn=function(obj,key){return Object.prototype.hasOwnProperty.call(obj,key);};
+  if(!win.queueMicrotask)win.queueMicrotask=function(fn){Promise.resolve().then(fn);};
+  if(win.Element&&!win.Element.prototype.replaceChildren)win.Element.prototype.replaceChildren=function(){
+    while(this.firstChild)this.removeChild(this.firstChild);
+    for(var i=0;i<arguments.length;i++)this.appendChild(typeof arguments[i]==='string'?doc.createTextNode(arguments[i]):arguments[i]);
+  };
+  win.mvtUUID=function(){
+    if(typeof win.crypto.randomUUID==='function')return win.crypto.randomUUID();
+    var b=new Uint8Array(16);win.crypto.getRandomValues(b);b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+    var hex=Array.prototype.map.call(b,function(v){return ('0'+v.toString(16)).slice(-2);}).join('');
+    return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+  };
+  function supportsSelector(s){try{return !!(win.CSS&&win.CSS.supports&&win.CSS.supports('selector('+s+')'));}catch(e){return false;}}
+  var root=doc.documentElement,has=supportsSelector(':has(*)'),is=supportsSelector(':is(*)');
+  if(!has)root.classList.add('mvt-no-has');
+  if(!is)root.classList.add('mvt-no-is');
+  var modern=true;
+  try{new Function('var x={};return x?.a ?? 0;');}catch(e){if(e&&e.name==='SyntaxError')modern=false;}
+  function isApple(){var n=win.navigator;return /iPhone|iPad|iPod/i.test(n.userAgent||'')||(/Mac/i.test(n.platform||'')&&n.maxTouchPoints>1);}
+  function installed(){return win.navigator.standalone===true||!!(win.matchMedia&&win.matchMedia('(display-mode: standalone)').matches);}
+  var promptEvent=null,installationBusy=false,installationMessage='';
+  function installationUI(){
+    var panel=doc.getElementById('mvt-install-panel'),button=doc.getElementById('mvt-install-button'),info=doc.getElementById('mvt-install-info');
+    if(!panel||!button||!info)return;
+    var mobile=isApple()||/Android/i.test(win.navigator.userAgent||'');
+    panel.hidden=installed()||(!mobile&&!promptEvent&&!installationMessage);
+    button.hidden=!promptEvent;button.disabled=installationBusy;
+    info.textContent=installationMessage||(promptEvent?'Installation proposée par ce navigateur.':isApple()?'Dans Safari, utilise Partager puis Sur l’écran d’accueil.':'Dans Chrome, ouvre le menu ⋮ puis Installer l’application ou Ajouter à l’écran d’accueil.');
+  }
+  win.addEventListener('beforeinstallprompt',function(e){
+    if(!modern)return;e.preventDefault();promptEvent=e;installationMessage='';installationUI();
+  });
+  win.addEventListener('appinstalled',function(){promptEvent=null;installationMessage='Installation confirmée.';installationUI();});
+  function ready(){
+    if(!modern){
+      var warning=doc.getElementById('mvt-old-browser-warning');if(warning)warning.hidden=false;
+      return;
+    }
+    installationUI();
+    var button=doc.getElementById('mvt-install-button');
+    if(button)button.addEventListener('click',function(){
+      if(!promptEvent||installationBusy)return;
+      var event=promptEvent;promptEvent=null;installationBusy=true;button.disabled=true;
+      try{
+        Promise.resolve(event.prompt()).then(function(){return event.userChoice;}).then(function(choice){
+          installationMessage=choice&&choice.outcome==='accepted'?'Installation acceptée.':'Installation annulée. Utilise le menu du navigateur si besoin.';
+        }).catch(function(){installationMessage='Installation non disponible. Utilise le menu du navigateur.';}).then(function(){installationBusy=false;installationUI();});
+      }catch(e){installationBusy=false;installationMessage='Installation non disponible. Utilise le menu du navigateur.';installationUI();}
+    });
+    if(win.matchMedia){
+      var mode=win.matchMedia('(display-mode: standalone)');
+      if(mode.addEventListener)mode.addEventListener('change',installationUI);
+      else if(mode.addListener)mode.addListener(installationUI);
+    }
+    if(!has&&win.MutationObserver){
+      var visu=doc.getElementById('s-visu'),list=doc.getElementById('s-liste-donnes'),game=doc.getElementById('s-jeu');
+      function screenState(){
+        root.classList.toggle('mvt-legacy-visu-active',!!(visu&&visu.classList.contains('active')));
+        root.classList.toggle('mvt-legacy-list-active',!!(list&&list.classList.contains('active')));
+      }
+      function difficultyState(){
+        if(!visu)return;var panel=visu.querySelector('.ffb-difficulty'),tile=visu.querySelector('#par63-tile');
+        if(panel)panel.classList.toggle('mvt-legacy-empty',!!(tile&&tile.hidden));
+      }
+      function badgesState(){
+        var row=game&&game.querySelector('.badges-row');if(!row)return;
+        var badges=row.querySelectorAll('.badge'),visible=false;
+        for(var i=0;i<badges.length;i++)if(badges[i].style.visibility==='visible')visible=true;
+        row.classList.toggle('mvt-legacy-empty',!visible);
+      }
+      var screens=new win.MutationObserver(screenState);
+      [visu,list].forEach(function(screen){if(screen)screens.observe(screen,{attributes:true,attributeFilter:['class']});});
+      if(visu)new win.MutationObserver(difficultyState).observe(visu,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+      var row=game&&game.querySelector('.badges-row');
+      if(row)new win.MutationObserver(badgesState).observe(row,{subtree:true,attributes:true,attributeFilter:['style']});
+      screenState();difficultyState();badgesState();
+    }
+  }
+  doc.addEventListener('DOMContentLoaded',ready);
+  win.addEventListener('pageshow',installationUI);
+})(window,document);
 </script>
 <meta name="apple-mobile-web-app-title" content="Mvt App"/>
 <meta name="theme-color" content="#111111"/>
 <link rel="manifest" href="./manifest.webmanifest"/>
 <link rel="apple-touch-icon" href="data:image/png;base64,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J1U9hdxxDAwMPH78mM9I6T7BLvLt2zfq1rGd/TML5/JGY2Pj0NCQa2amNAUeE+RzsRgcHHzw4IH0c/kfzgtBUlJSQEBAQEBAUlKSyF15EAWePm9razObzVu3bmWMKSws5HyYz4UePXo0MTHBuMXq6+truzvPvo8/NjZWV1fn+vkpRJk/3sK+ZFgsllu3bsk2GZVKNT09zXmiMhqNnNcUPt/I9SDKxFFdXT04OEi9WlVVJf9lm/NyEB0dvWfPHpE78SzKxDEzM8M4N+Tn58s5GZvW1tbe3l7GALVazf7mUnd395s3b1w9LyUp9jfBCgsLHZ6BW1tb379/L/98VCpVaWmpmM2X2GlDpcgbUpuhoSGJvsQnWElJyaVLl3h+KWGR+fn5JbO8YYe/Jviv/v7+ly9fCtv2xYsXUq/0yw9x/IfghzCW3jVFhTgWqampmZqacnariYmJ2tpaKeajLMTxH5OTkw8fPnR2q5qaGukeOlEQ4lhMwJVlSV5TVIjjbyaTqb+/n//4vr6+lpYW6eajIMSx2MLCglMLHkvgQWIK4nCA//9vZ0vyLF6ML3XB/zmcOYCEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOID0D2ZNtXx/shz6AAAAAElFTkSuQmCC"/>
-<meta name="mvt-app-version" content="2026.12.14-r8-ffb39"/>
+<meta name="mvt-app-version" content="2026.12.14-r8-ffb40"/>
 <title>Mvt App</title>
 <script id="mvt-theme-ffb-init">
 (function(){
@@ -49,7 +135,7 @@
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   :root{--bg:#111;--bg2:#1a1a1a;--bg3:#222;--bg4:#2a2a2a;--text:#f5f5f5;--text2:#999;--text3:#555;--border:#333;--border2:#444;--blue:#60a5fa;--green:#4ade80;--chip-bg:#1d4ed8;--chip-text:#bfdbfe;--accent:#e8ff47;--r:10px;--r2:14px;--r3:18px;--ns:#4ade80;--eo:#f87171;}
   @media(prefers-color-scheme:light){:root{--bg:#f8f8f7;--bg2:#fff;--bg3:#efefed;--bg4:#e0ded8;--text:#111;--text2:#666;--text3:#aaa;--border:#ddd;--border2:#ccc;--chip-bg:#dbeafe;--chip-text:#1e3a8a;--accent:#5c6f00;--ns:#166534;--eo:#b91c1c;}}
-  body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;background:var(--bg);color:var(--text);min-height:100dvh;padding-bottom:env(safe-area-inset-bottom);touch-action:manipulation;-webkit-user-select:none;user-select:none;}
+  body{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',sans-serif;background:var(--bg);color:var(--text);min-height:100vh;min-height:100dvh;padding-bottom:env(safe-area-inset-bottom);touch-action:manipulation;-webkit-user-select:none;user-select:none;}
   .wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem}
   .screen{display:none}
   /* Même fondu que celui validé sur Importer, uniquement à l'activation d'un écran.
@@ -71,7 +157,7 @@
   .mvt-progress{padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg2);line-height:1.5;}
   .mvt-progress:not([hidden])::before{content:"";display:block;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--border),var(--blue),var(--border));background-size:200% 100%;animation:mvtProgress 1.5s linear infinite;margin-bottom:8px;}
   @keyframes mvtProgress{to{background-position:-200% 0}}
-  .mvt-dialog{border:1px solid var(--border);border-radius:16px;background:var(--bg2);color:var(--text);padding:20px;width:min(92vw,400px);max-height:85dvh;margin:auto;overflow:auto;inset:0;}
+  .mvt-dialog{border:1px solid var(--border);border-radius:16px;background:var(--bg2);color:var(--text);padding:20px;width:min(92vw,400px);max-height:85vh;max-height:85dvh;margin:auto;overflow:auto;inset:0;}
   .mvt-dialog[open],#gmail-diagnostic[open],#token-modal .mvt-token-panel{animation:mvtScreenEnter var(--motion-dialog) ease-out;}
   @media(prefers-reduced-motion:reduce){#gmail-diagnostic[open],#token-modal .mvt-token-panel{animation:none;}}
   .mvt-dialog::backdrop{background:rgba(0,0,0,.60);}
@@ -100,6 +186,7 @@
   @media(prefers-reduced-motion:reduce){.mvt-pressed{scale:1;transition:none!important;}}
   button:focus-visible,summary:focus-visible,[role="button"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
   /* Repli pour les anciens navigateurs sans Pointer Events. */
+html.mvt-no-is:not(.mvt-pointer-feedback) button,html.mvt-no-is:not(.mvt-pointer-feedback) [onclick]:not(#token-modal),html.mvt-no-is:not(.mvt-pointer-feedback) .option-btn,html.mvt-no-is:not(.mvt-pointer-feedback) .tour-btn,html.mvt-no-is:not(.mvt-pointer-feedback) summary,html.mvt-no-is:not(.mvt-pointer-feedback) a[href]{-webkit-tap-highlight-color:rgba(128,128,128,.25);}
   html:not(.mvt-pointer-feedback) :is(button,[onclick]:not(#token-modal),.option-btn,.tour-btn,summary,a[href]){-webkit-tap-highlight-color:rgba(128,128,128,.25);}
   input[type=number]{width:100%;padding:11px 14px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg2);color:var(--text);font-size:16px;font-family:inherit;-webkit-appearance:none;}
   input[type=number]:focus{outline:none;border-color:var(--blue)}
@@ -259,7 +346,7 @@
    sans toucher au comportement des autres écrans. */
 #s-gen2{
   font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',Helvetica,sans-serif;
-  background:var(--bg);color:var(--text);min-height:100dvh;overscroll-behavior:none;
+  background:var(--bg);color:var(--text);min-height:100vh;min-height:100dvh;overscroll-behavior:none;
   width:100vw;margin-left:calc(50% - 50vw);box-sizing:border-box;
   padding:0 1rem;
 }
@@ -378,7 +465,7 @@ html:has(#s-visu.active){overflow-anchor:none;}
 #s-visu .visu-nav{display:flex;align-items:center;justify-content:space-between;padding:.75rem 0;margin-bottom:.75rem;border-bottom:1px solid var(--border);position:sticky;top:0;z-index:30;background:var(--bg);}
 /* iOS PWA : ne jamais faire défiler le document sous la barre d'état.
    Seul le contenu du visualiseur défile, dans une zone physiquement délimitée. */
-html.mvt-ios-standalone #s-visu.active{position:fixed;inset:0;max-width:480px;margin:0 auto;padding:var(--mvt-safe-top) 1rem env(safe-area-inset-bottom,0px);display:flex;flex-direction:column;overflow:hidden;background:var(--bg);overscroll-behavior:none;}
+html.mvt-ios-standalone #s-visu.active{position:fixed;top:0;right:0;bottom:0;left:0;inset:0;max-width:480px;margin:0 auto;padding:var(--mvt-safe-top) 1rem env(safe-area-inset-bottom,0px);display:flex;flex-direction:column;overflow:hidden;background:var(--bg);overscroll-behavior:none;}
 html.mvt-ios-standalone #s-visu .visu-nav{position:relative;top:auto;flex:0 0 auto;}
 html.mvt-ios-standalone #s-visu #visu-content{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;-webkit-overflow-scrolling:touch;}
 html.mvt-ios-standalone:has(#s-visu.active){overflow:hidden;}
@@ -461,12 +548,18 @@ html.mvt-ios-standalone::before{content:"";position:fixed;top:0;left:0;right:0;h
 #mvt-s-large-toggle{display:block;width:100%;margin:0 0 1rem;padding:13px 10px;min-height:48px;border:1.5px solid var(--border2);border-radius:12px;background:var(--bg2);color:var(--text);font:inherit;font-weight:700;font-size:16px;cursor:pointer}
 #mvt-s-large-toggle[aria-pressed="true"]{border-color:var(--blue)}
 html.mvt-s-large-text body{font-size:20px}
+html.mvt-no-is.mvt-s-large-text .header h1,html.mvt-no-is.mvt-s-large-text .section-title,html.mvt-no-is.mvt-s-large-text .option-main,html.mvt-no-is.mvt-s-large-text .tour-main{font-size:22px!important;line-height:1.3!important;overflow-wrap:anywhere}
 html.mvt-s-large-text :is(.header h1,.section-title,.option-main,.tour-main){font-size:22px!important;line-height:1.3!important;overflow-wrap:anywhere}
+html.mvt-no-is.mvt-s-large-text .section-sub,html.mvt-no-is.mvt-s-large-text .header p,html.mvt-no-is.mvt-s-large-text .option-detail,html.mvt-no-is.mvt-s-large-text .tour-detail,html.mvt-no-is.mvt-s-large-text .field label,html.mvt-no-is.mvt-s-large-text .back-btn,html.mvt-no-is.mvt-s-large-text .reset,html.mvt-no-is.mvt-s-large-text .no-options,html.mvt-no-is.mvt-s-large-text .err,html.mvt-no-is.mvt-s-large-text .saut-note{font-size:18px!important;line-height:1.4!important}
 html.mvt-s-large-text :is(.section-sub,.header p,.option-detail,.tour-detail,.field label,.back-btn,.reset,.no-options,.err,.saut-note){font-size:18px!important;line-height:1.4!important}
+html.mvt-no-is.mvt-s-large-text .seg-btn,html.mvt-no-is.mvt-s-large-text .btn-go,html.mvt-no-is.mvt-s-large-text .nav-btn,html.mvt-no-is.mvt-s-large-text input[type=number],html.mvt-no-is.mvt-s-large-text .option-btn,html.mvt-no-is.mvt-s-large-text .tour-btn,html.mvt-no-is.mvt-s-large-text #btn-params,html.mvt-no-is.mvt-s-large-text #btn-public-params,html.mvt-no-is.mvt-s-large-text #mvt-s-large-toggle{font-size:20px!important;line-height:1.3;min-height:48px}
 html.mvt-s-large-text :is(.seg-btn,.btn-go,.nav-btn,input[type=number],.option-btn,.tour-btn,#btn-params,#btn-public-params,#mvt-s-large-toggle){font-size:20px!important;line-height:1.3;min-height:48px}
+html.mvt-no-is.mvt-s-large-text .option-badge,html.mvt-no-is.mvt-s-large-text .section-sep,html.mvt-no-is.mvt-s-large-text .badge,html.mvt-no-is.mvt-s-large-text .boards-label,html.mvt-no-is.mvt-s-large-text .boards-count,html.mvt-no-is.mvt-s-large-text .meta-label,html.mvt-no-is.mvt-s-large-text .big-sub{font-size:15px!important;line-height:1.3}
 html.mvt-s-large-text :is(.option-badge,.section-sep,.badge,.boards-label,.boards-count,.meta-label,.big-sub){font-size:15px!important;line-height:1.3}
+html.mvt-no-is.mvt-s-large-text .meta-val,html.mvt-no-is.mvt-s-large-text .chip-score-item{font-size:21px!important;line-height:1.35}
 html.mvt-s-large-text :is(.meta-val,.chip-score-item){font-size:21px!important;line-height:1.35}
 html.mvt-s-large-text .chip-score-label{font-size:15px!important}
+html.mvt-no-is.mvt-s-large-text .big-num,html.mvt-no-is.mvt-s-large-text .chip-num,html.mvt-no-is.mvt-s-large-text .chip{font-size:29px!important;line-height:1.2}
 html.mvt-s-large-text :is(.big-num,.chip-num,.chip){font-size:29px!important;line-height:1.2}
 html.mvt-s-large-text .chip-note{font-size:23px!important;line-height:1.5;font-style:normal;font-weight:550;overflow-wrap:anywhere}
 html.mvt-s-large-text .chip-rich{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:13px;align-items:start}
@@ -481,13 +574,17 @@ html.mvt-s-large-text #s-jeu .boards-card{flex:0 0 auto;overflow:visible}
 html.mvt-s-large-text #s-jeu .big-card{flex-shrink:0}
 html.mvt-s-large-text #s-jeu .meta-val{overflow-wrap:anywhere;line-height:1.3}
 html.mvt-s-large-text #s-jeu .meta-cell{min-width:0}
+html.mvt-no-is.mvt-s-large-text #resume-desc,html.mvt-no-is.mvt-s-large-text #resume-sub,html.mvt-no-is.mvt-s-large-text .mvt-app-version-row,html.mvt-no-is.mvt-s-large-text #tournoi-token-section>button{font-size:17px!important;line-height:1.4}
 html.mvt-s-large-text :is(#resume-desc,#resume-sub,.mvt-app-version-row,#tournoi-token-section>button){font-size:17px!important;line-height:1.4}
 html.mvt-s-large-text .mvt-app-version-row{flex-wrap:wrap}
+html.mvt-no-is.mvt-s-large-text #s-visu .visu-ctr,html.mvt-no-is.mvt-s-large-text #s-visu .board-num,html.mvt-no-is.mvt-s-large-text #s-visu .vbadge{font-size:17px;white-space:normal}
 html.mvt-s-large-text #s-visu :is(.visu-ctr,.board-num,.vbadge){font-size:17px;white-space:normal}
 html.mvt-s-large-text #s-visu .visu-btn{width:44px;height:44px;font-size:24px}
+html.mvt-no-is.mvt-s-large-text #s-visu .cds,html.mvt-no-is.mvt-s-large-text #s-visu .sym{font-size:16px}
 html.mvt-s-large-text #s-visu :is(.cds,.sym){font-size:16px}
 html.mvt-s-large-text #s-visu .cds{white-space:normal;overflow-wrap:anywhere;word-spacing:0}
 html.mvt-s-large-text #s-visu .hand-lbl{font-size:11px;letter-spacing:0}
+html.mvt-no-is.mvt-s-large-text #s-visu .hcp-badge,html.mvt-no-is.mvt-s-large-text #s-visu .par63-side,html.mvt-no-is.mvt-s-large-text #s-visu .par63-line{font-size:14px}
 html.mvt-s-large-text #s-visu :is(.hcp-badge,.par63-side,.par63-line){font-size:14px}
 html.mvt-s-large-text #s-visu .hand{padding-inline:6px}
 html.mvt-s-large-text #s-visu .par63-line{white-space:normal;grid-template-columns:minmax(0,1fr)}
@@ -497,13 +594,20 @@ html.mvt-s-large-text #s-visu .par63-note{text-align:left}
 html.mvt-theme-ffb{color-scheme:light;--bg:#f4f4f4;--bg2:#fff;--bg3:#ebebeb;--bg4:#e1e3e7;--text:#181818;--text2:#555;--text3:#666;--border:#dedede;--border2:#bfc3ca;--blue:#203677;--green:#287d43;--chip-bg:#203677;--chip-text:#fff;--accent:#203677;--ns:#226d39;--eo:#a52727;--r:5px;--r2:6px;--r3:8px;}
 html.mvt-theme-ffb body,html.mvt-theme-ffb #s-gen2{font-family:Arial,Helvetica,sans-serif}
 html.mvt-theme-ffb .mvt-pressed{filter:brightness(.88)}
+html.mvt-no-is.mvt-theme-ffb .header-icon,html.mvt-no-is.mvt-theme-ffb .gen-step{background:#203677;color:#fff}
 html.mvt-theme-ffb :is(.header-icon,.gen-step){background:#203677;color:#fff}
+html.mvt-no-is.mvt-theme-ffb .header h1,html.mvt-no-is.mvt-theme-ffb .section-title,html.mvt-no-is.mvt-theme-ffb .par-topbar-title{font-weight:750}
 html.mvt-theme-ffb :is(.header h1,.section-title,.par-topbar-title){font-weight:750}
+html.mvt-no-is.mvt-theme-ffb .option-btn,html.mvt-no-is.mvt-theme-ffb .tour-btn,html.mvt-no-is.mvt-theme-ffb .big-card,html.mvt-no-is.mvt-theme-ffb .boards-card,html.mvt-no-is.mvt-theme-ffb .meta-cell,html.mvt-no-is.mvt-theme-ffb .gen-block,html.mvt-no-is.mvt-theme-ffb .chip-rich,html.mvt-no-is.mvt-theme-ffb .chip,html.mvt-no-is.mvt-theme-ffb .stat{border-radius:6px;box-shadow:none}
 html.mvt-theme-ffb :is(.option-btn,.tour-btn,.big-card,.boards-card,.meta-cell,.gen-block,.chip-rich,.chip,.stat){border-radius:6px;box-shadow:none}
+html.mvt-no-is.mvt-theme-ffb .btn-go,html.mvt-no-is.mvt-theme-ffb .nav-btn.fwd{background:#203677;color:#fff;border-radius:6px}
 html.mvt-theme-ffb :is(.btn-go,.nav-btn.fwd){background:#203677;color:#fff;border-radius:6px}
 html.mvt-theme-ffb #s-gen2 .par-btn-primary{color:#fff}
+html.mvt-no-is.mvt-theme-ffb .back-btn,html.mvt-no-is.mvt-theme-ffb .visu-ctr{color:#203677}
 html.mvt-theme-ffb :is(.back-btn,.visu-ctr){color:#203677}
+html.mvt-no-is.mvt-theme-ffb .chip-score-ns,html.mvt-no-is.mvt-theme-ffb .chip-score-mine{background:#e8f4eb;color:#226d39}
 html.mvt-theme-ffb :is(.chip-score-ns,.chip-score-mine){background:#e8f4eb;color:#226d39}
+html.mvt-no-is.mvt-theme-ffb .chip-score-eo,html.mvt-no-is.mvt-theme-ffb .chip-score-other{background:#fcebec;color:#a52727}
 html.mvt-theme-ffb :is(.chip-score-eo,.chip-score-other){background:#fcebec;color:#a52727}
 html.mvt-theme-ffb .badge-saut,html.mvt-theme-ffb .saut-note{background:#fff5da;color:#815400;border-color:#e5cc89}
 html.mvt-theme-ffb .badge-guerid{background:#e5f2e8;color:#226d39;border-color:#badac3}
@@ -699,6 +803,7 @@ html.mvt-theme-ffb.mvt-s-large-text #s-liste-donnes .ffb-list-contract{font-size
 html.mvt-theme-ffb.mvt-s-large-text #s-liste-donnes .ffb-list-notes{grid-column:1/4;padding:0 3px 5px}
 html.mvt-theme-ffb.mvt-s-large-text #s-liste-donnes .ffb-list-note{grid-template-columns:38px minmax(0,1fr);font-size:23px;line-height:1.45}
 
+html.mvt-no-is.mvt-theme-ffb #s-liste-donnes .ffb-list-contract .vcs,html.mvt-no-is.mvt-theme-ffb #s-liste-donnes .ffb-list-contract .vch,html.mvt-no-is.mvt-theme-ffb #s-liste-donnes .ffb-list-contract .vcd,html.mvt-no-is.mvt-theme-ffb #s-liste-donnes .ffb-list-contract .vcc{display:inline-block;font-size:1.16em;line-height:1;vertical-align:-.035em;margin-left:1px}
 html.mvt-theme-ffb #s-liste-donnes .ffb-list-contract :is(.vcs,.vch,.vcd,.vcc){display:inline-block;font-size:1.16em;line-height:1;vertical-align:-.035em;margin-left:1px}
 html.mvt-theme-ffb #s-liste-donnes .ffb-list-contract .ffb-list-empty{color:#999}
 html.mvt-theme-ffb #s-liste-donnes .ffb-list-num:focus-visible{outline-offset:0}
@@ -715,18 +820,22 @@ html.mvt-theme-ffb #s-jeu .big-num{color:#fff;font-size:21px!important;letter-sp
 html.mvt-theme-ffb #s-jeu .big-sub{color:#fff;font-size:13px!important}
 html.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell{min-width:0;border-radius:4px;padding:7px 8px;gap:2px}
 html.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(2){background:#203677;border-color:#203677;color:#fff}
+html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(2) .meta-label,html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(2) .meta-val{color:#fff}
 html.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(2) :is(.meta-label,.meta-val){color:#fff}
 html.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(3){background:#f3f3f3}
 html.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(4){background:#228f3b;border-color:#228f3b}
+html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(4) .meta-label,html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(4) .meta-val{color:#fff}
 html.mvt-theme-ffb #s-jeu .ffb-round-grid>.meta-cell:nth-child(4) :is(.meta-label,.meta-val){color:#fff}
 html.mvt-theme-ffb #s-jeu .meta-label{font-size:10px;letter-spacing:0;margin:0}
 html.mvt-theme-ffb #s-jeu #d-mode{font-size:12px;line-height:1.25;overflow-wrap:anywhere}
+html.mvt-no-is.mvt-theme-ffb #s-jeu #d-table,html.mvt-no-is.mvt-theme-ffb #s-jeu #d-sens{font-size:25px;line-height:1.12;overflow-wrap:anywhere}
 html.mvt-theme-ffb #s-jeu :is(#d-table,#d-sens){font-size:25px;line-height:1.12;overflow-wrap:anywhere}
 html.mvt-theme-ffb #s-jeu .prog{margin-bottom:8px;flex-shrink:0}
 html.mvt-theme-ffb #s-jeu .badges-row{min-height:0;flex-shrink:0}
 html.mvt-theme-ffb #s-jeu .badges-row>.badge[style*="visibility: hidden"]{display:none}
 html.mvt-theme-ffb #s-jeu .badges-row:not(:has(>.badge[style*="visibility: visible"])){display:none}
 html.mvt-theme-ffb #s-jeu .badge{border-radius:3px}
+html.mvt-no-is.mvt-theme-ffb #s-jeu .field,html.mvt-no-is.mvt-theme-ffb #s-jeu #resume-howell-seats{flex-shrink:0}
 html.mvt-theme-ffb #s-jeu :is(.field,#resume-howell-seats){flex-shrink:0}
 html.mvt-theme-ffb #s-jeu .field{margin-bottom:8px}
 html.mvt-theme-ffb #s-jeu .boards-card{padding:0;border:0;border-radius:0;min-height:0;margin-bottom:8px}
@@ -744,6 +853,7 @@ html.mvt-theme-ffb #s-jeu .ffb-play-contract{font-size:15px;line-height:1.3;font
 html.mvt-theme-ffb #s-jeu .ffb-play-mine{color:#236c39}
 html.mvt-theme-ffb #s-jeu .ffb-play-other{color:#a12729}
 html.mvt-theme-ffb #s-jeu .ffb-play-empty{color:#999;font-weight:400}
+html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-play-contract .vcs,html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-play-contract .vch,html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-play-contract .vcd,html.mvt-no-is.mvt-theme-ffb #s-jeu .ffb-play-contract .vcc{font-size:1.16em;line-height:1;margin-left:1px}
 html.mvt-theme-ffb #s-jeu .ffb-play-contract :is(.vcs,.vch,.vcd,.vcc){font-size:1.16em;line-height:1;margin-left:1px}
 html.mvt-theme-ffb #s-jeu .ffb-play-contract .vcs{color:#111}
 html.mvt-theme-ffb #s-jeu .ffb-play-contract .vch{color:#e94232}
@@ -767,17 +877,21 @@ html.mvt-theme-ffb.mvt-s-large-text #s-jeu #d-mode{font-size:17px}
 /* Orientation et FFB Dark, sans changement des thèmes existants. */
 .mvt-orientation-selector{grid-template-columns:repeat(2,minmax(0,1fr))}
 html.mvt-s-large-text .mvt-orientation-selector{grid-template-columns:1fr}
-#token-modal .mvt-token-panel{max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain}
+#token-modal .mvt-token-panel{max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain}
 @media(max-height:650px){#token-modal .mvt-token-panel{margin-bottom:0!important}}
 html.mvt-s-large-text .mvt-theme-selector{grid-template-columns:1fr}
 html.mvt-theme-ffb.mvt-theme-ffb-dark{color-scheme:dark;--bg:#15171a;--bg2:#202328;--bg3:#292d33;--bg4:#353941;--text:#f2f3f5;--text2:#c0c5ce;--text3:#9ba2ad;--border:#383d45;--border2:#4b535e;--blue:#8baaff;--green:#73cf8b;--chip-bg:#284a91;--chip-text:#fff;--accent:#a4bcff;--ns:#83d89a;--eo:#ff9b9b}
 html.mvt-theme-ffb.mvt-theme-ffb-dark:has(#s-visu.active),html.mvt-theme-ffb.mvt-theme-ffb-dark:has(#s-liste-donnes.active){--bg:#15171a}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .back-btn,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .visu-ctr{color:#a4bcff}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(.back-btn,.visu-ctr){color:#a4bcff}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .btn-go,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .nav-btn.fwd,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .header-icon,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .gen-step{background:#294b95;color:#fff}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(.btn-go,.nav-btn.fwd,.header-icon,.gen-step){background:#294b95;color:#fff}
 html.mvt-theme-ffb-dark .mvt-theme-choice[aria-pressed="true"]{background:#365ca6;border-color:#7899ee}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu #visu-content{background:#15171a}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-title,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-diagram,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-cards .cds,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-info,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-center{color:#f2f3f5}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu :is(.ffb-title,.ffb-diagram,.ffb-cards .cds,.ffb-info,.ffb-center){color:#f2f3f5}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-hand{background:#24272c;border-color:#3a3f47}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-player,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-board{background:#236b39;color:#fff}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu :is(.ffb-player,.ffb-board){background:#236b39;color:#fff}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-board .ffb-bn{background:#e8e9eb;color:#17191b}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-board .ffb-vulnerable{background:#a72e38}
@@ -788,19 +902,30 @@ html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-difficulty .par63-note:not([d
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .vd{color:#c0c5ce}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .boards-card,html.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-head,html.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-row,html.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu.active{background:#15171a}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-row:nth-of-type(odd),html.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-row:nth-of-type(odd){background:#24272c}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .boards-header,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-head,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-row,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-head,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-row,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .boards-header,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-head,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-row,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-head,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-row{border-color:#383d45}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-liste-donnes,#s-jeu) :is(.boards-header,.ffb-list-head,.ffb-list-row,.ffb-play-head,.ffb-play-row){border-color:#383d45}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .boards-label,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-num,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-num,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-contract,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-contract,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .boards-label,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-num,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-num,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-contract,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-contract{color:#f2f3f5}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-liste-donnes,#s-jeu) :is(.boards-label,.ffb-list-num,.ffb-play-num,.ffb-list-contract,.ffb-play-contract){color:#f2f3f5}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-plus,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-plus,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-plus,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-plus{background:#292d33;border-color:#4b535e;color:#e5e8ed}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-liste-donnes,#s-jeu) :is(.ffb-list-plus,.ffb-play-plus){background:#292d33;border-color:#4b535e;color:#e5e8ed}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-ns,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-mine,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-ns,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-mine{color:#83d89a}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-liste-donnes,#s-jeu) :is(.ffb-list-ns,.ffb-play-mine){color:#83d89a}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-eo,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-play-other,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-list-eo,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-other{color:#ff9b9b}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-liste-donnes,#s-jeu) :is(.ffb-list-eo,.ffb-play-other){color:#ff9b9b}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .editing{background:#292d33}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-round-grid>.meta-cell:nth-child(3){background:#292d33}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-round-grid>.meta-cell:nth-child(4){background:#236b39;border-color:#236b39}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-cards .vcs,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-center .vcs,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-contract .vcs,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-contract .vcs{color:#f2f3f5}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-visu .ffb-cards,#s-visu .ffb-center,#s-liste-donnes .ffb-list-contract,#s-jeu .ffb-play-contract) .vcs{color:#f2f3f5}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-cards .vch,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-center .vch,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-contract .vch,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-contract .vch{color:#ff7067}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-visu .ffb-cards,#s-visu .ffb-center,#s-liste-donnes .ffb-list-contract,#s-jeu .ffb-play-contract) .vch{color:#ff7067}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-cards .vcd,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-center .vcd,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-contract .vcd,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-contract .vcd{color:#ff987c}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-visu .ffb-cards,#s-visu .ffb-center,#s-liste-donnes .ffb-list-contract,#s-jeu .ffb-play-contract) .vcd{color:#ff987c}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-cards .vcc,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-visu .ffb-center .vcc,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-liste-donnes .ffb-list-contract .vcc,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark #s-jeu .ffb-play-contract .vcc{color:#75d38e}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(#s-visu .ffb-cards,#s-visu .ffb-center,#s-liste-donnes .ffb-list-contract,#s-jeu .ffb-play-contract) .vcc{color:#75d38e}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .chip-score-ns,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .chip-score-mine{background:#244430;color:#a6e7b6}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(.chip-score-ns,.chip-score-mine){background:#244430;color:#a6e7b6}
+html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .chip-score-eo,html.mvt-no-is.mvt-theme-ffb.mvt-theme-ffb-dark .chip-score-other{background:#49292d;color:#ffb0b0}
 html.mvt-theme-ffb.mvt-theme-ffb-dark :is(.chip-score-eo,.chip-score-other){background:#49292d;color:#ffb0b0}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-gen2 thead th{background:#292d33;color:#f2f3f5}
 html.mvt-theme-ffb.mvt-theme-ffb-dark #s-gen2 tbody tr:nth-child(even):not(.note-display-row){background:#24272c}
@@ -866,6 +991,7 @@ html.mvt-theme-ffb-dark .mvt-note-suit-t{color:#75d38e}
 /* Harmonisation des contrats et des camps dans le bloc difficulté. */
 #s-visu .par63-camp[data-side="NS"]>.par63-side{color:var(--ns);opacity:1}
 #s-visu .par63-camp[data-side="EO"]>.par63-side{color:var(--eo);opacity:1}
+html.mvt-no-is #s-visu .par63-contract .vcs,html.mvt-no-is #s-visu .par63-contract .vch,html.mvt-no-is #s-visu .par63-contract .vcd,html.mvt-no-is #s-visu .par63-contract .vcc{font-weight:inherit}
 #s-visu .par63-contract :is(.vcs,.vch,.vcd,.vcc){font-weight:inherit}
 html.mvt-theme-ffb #s-visu .par63-camp[data-side="NS"]>.par63-side{color:#236b39}
 html.mvt-theme-ffb #s-visu .par63-camp[data-side="EO"]>.par63-side{color:#a12729}
@@ -880,6 +1006,7 @@ html.mvt-theme-ffb-dark #s-visu .par63-contract .vcc{color:#75d38e}
 #s-visu #mvt-levees-j63 .mvt-tricks-context{display:block;color:var(--text2);margin:2px 0 8px;font-size:12px;line-height:1.4}
 #s-visu #mvt-levees-j63 .mvt-tricks-contract{font-weight:700;color:var(--text)}
 #s-visu #mvt-levees-j63 .mvt-tricks-main{margin:4px 0 6px}
+html.mvt-no-is #s-visu #mvt-levees-j63 .mvt-tricks-main th,html.mvt-no-is #s-visu #mvt-levees-j63 .mvt-tricks-main td{padding:8px 1px;line-height:1.2;font-size:14px;border-bottom:1px solid var(--border)}
 #s-visu #mvt-levees-j63 .mvt-tricks-main :is(th,td){padding:8px 1px;line-height:1.2;font-size:14px;border-bottom:1px solid var(--border)}
 #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-head th{background:var(--bg3);font-size:12px;font-weight:700}
 #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-head .mvt-tricks-suit{font-family:Arial,Helvetica,sans-serif;font-size:20px}
@@ -889,6 +1016,7 @@ html.mvt-theme-ffb-dark #s-visu .par63-contract .vcc{color:#75d38e}
  #s-visu #mvt-levees-j63 .mvt-tricks-main tr[data-camp="NS"]{--tricks-camp:#236b39;--tricks-total:#e3efe5}
  #s-visu #mvt-levees-j63 .mvt-tricks-main tr[data-camp="EO"]{--tricks-camp:#a12729;--tricks-total:#f6e5e5}
 }
+html.mvt-no-is #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-camp,html.mvt-no-is #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-total{color:var(--tricks-camp);font-weight:750}
 #s-visu #mvt-levees-j63 .mvt-tricks-main :is(.mvt-tricks-camp,.mvt-tricks-total){color:var(--tricks-camp);font-weight:750}
 #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-total{background:var(--tricks-total);font-size:18px}
 html.mvt-theme-ffb #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-head th:not(.mvt-tricks-trump){background:#eaeaea}
@@ -902,6 +1030,7 @@ html.mvt-theme-ffb-dark #s-visu .mvt-tricks-contract .vch{color:#ff7067}
 html.mvt-theme-ffb-dark #s-visu .mvt-tricks-contract .vcd{color:#ff987c}
 html.mvt-theme-ffb-dark #s-visu .mvt-tricks-contract .vcc{color:#75d38e}
 html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-context{font-size:17px}
+html.mvt-no-is.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main th,html.mvt-no-is.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main td{font-size:18px}
 html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main :is(th,td){font-size:18px}
 html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-head th{font-size:14px}
 html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-head .mvt-tricks-suit{font-size:23px}
@@ -926,6 +1055,7 @@ html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-opening-unique-desc{font-size
 @media(prefers-color-scheme:light){#s-visu #mvt-levees-j63 .mvt-tricks-main{--mvt-trump-bg:#e3eaf8;--mvt-trump-accent:#203677}}
 html.mvt-theme-ffb #s-visu #mvt-levees-j63 .mvt-tricks-main{--mvt-trump-bg:#e3eaf8;--mvt-trump-accent:#203677}
 html.mvt-theme-ffb-dark #s-visu #mvt-levees-j63 .mvt-tricks-main{--mvt-trump-bg:#2b3c58;--mvt-trump-accent:#a4bcff}
+html.mvt-no-is #s-visu #mvt-levees-j63 .mvt-tricks-main th.mvt-tricks-trump,html.mvt-no-is #s-visu #mvt-levees-j63 .mvt-tricks-main td.mvt-tricks-trump{background:var(--mvt-trump-bg);font-weight:750}
 #s-visu #mvt-levees-j63 .mvt-tricks-main :is(th,td).mvt-tricks-trump{background:var(--mvt-trump-bg);font-weight:750}
 #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-head th.mvt-tricks-trump{box-shadow:inset 0 3px 0 var(--mvt-trump-accent)}
 #s-visu #mvt-levees-j63 .mvt-tricks-trump-label{display:block;color:var(--mvt-trump-accent);font-size:8px;line-height:1.2;font-weight:750;letter-spacing:.1px}
@@ -949,9 +1079,25 @@ html.mvt-s-large-text #s-visu .vd{font-size:16px}
 /* Audit E : en Classic, les longues couleurs se replient entre les cartes. */
 html:not(.mvt-theme-ffb) #s-visu .hand .cds{min-width:0;white-space:normal;overflow-wrap:normal}
 
+
+/* V40 — Safari sans :has(), petits écrans et réglages d’accessibilité. */
+html.mvt-no-has.mvt-legacy-visu-active{overflow-anchor:none;scrollbar-gutter:stable}
+html.mvt-no-has.mvt-ios-standalone.mvt-legacy-visu-active{overflow:hidden}
+html.mvt-no-has.mvt-theme-ffb.mvt-legacy-visu-active,html.mvt-no-has.mvt-theme-ffb.mvt-legacy-list-active{--bg:#fff}
+html.mvt-no-has.mvt-theme-ffb.mvt-theme-ffb-dark.mvt-legacy-visu-active,html.mvt-no-has.mvt-theme-ffb.mvt-theme-ffb-dark.mvt-legacy-list-active{--bg:#15171a}
+html.mvt-no-has.mvt-theme-ffb #s-visu .ffb-difficulty.mvt-legacy-empty,html.mvt-no-has.mvt-theme-ffb #s-jeu .badges-row.mvt-legacy-empty{display:none}
+#mvt-old-browser-warning[hidden],#mvt-install-panel[hidden],#mvt-install-button[hidden]{display:none!important}
+#token-modal{top:0;right:0;bottom:0;left:0}
+#token-modal .mvt-token-panel{max-width:calc(100vw - 16px);width:480px}
+#mvt-perf-report{-webkit-user-select:text;user-select:text}
+html.mvt-s-large-text #token-modal :is(#mvt-install-info,#mvt-install-panel>p){font-size:18px!important;line-height:1.4}
+@media(max-height:500px){
+  #token-modal .mvt-token-panel{max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);margin-bottom:0!important}
+}
 </style>
 </head>
 <body>
+<div id="mvt-old-browser-warning" hidden role="alert" style="max-width:480px;margin:12px auto;padding:12px 16px;background:#fff2cf;color:#563a00;border:1px solid #ba8f28;border-radius:8px;font-size:15px;line-height:1.45;">Ce navigateur est trop ancien pour exécuter MVT. Mets iOS ou le navigateur à jour si possible. Les commandes de l’application ne sont pas garanties sur cette version.</div>
 <div class="wrap">
 
 <!-- ÉCRAN 1 : CHOIX DU TOURNOI -->
@@ -1323,7 +1469,7 @@ html:not(.mvt-theme-ffb) #s-visu .hand .cds{min-width:0;white-space:normal;overf
   <div id="visu-content"><div style="color:var(--text2);text-align:center;padding:2rem;">Chargement…</div></div>
 </div>
 
-<div class="screen" id="s-delete" style="background:var(--bg);min-height:100dvh;padding:1.5rem 1rem;max-width:480px;margin:0 auto;">
+<div class="screen" id="s-delete" style="background:var(--bg);min-height:100vh;min-height:100dvh;padding:1.5rem 1rem;max-width:480px;margin:0 auto;">
   <button class="back-btn" onclick="goBack()">← Retour</button>
   <p class="section-title">Gérer les fichiers</p>
   <p class="section-sub" id="delete-sub">Chargement...</p>
@@ -2236,7 +2382,7 @@ function isGhTokenVerified(){
 function hasValidGhToken(){ return hasGhToken() && !isGhTokenBad() && isGhTokenVerified(); }
 function isRestrictedGhToken(){return hasValidGhToken() && localStorage.getItem('gh_token_scope')==='MVT-S';}
 function hasAdminGhToken(){return hasValidGhToken() && localStorage.getItem('gh_token_scope')==='MVT-Private';}
-function restrictedSessionFile(name){return /^donnes-nom-.+\.(json|pbn)$/.test(String(name))&&!/(?<!\d)(?:19|20|21)\d{2}[-_]?\d{2}[-_]?\d{2}(?!\d)/.test(name);}
+function restrictedSessionFile(name){return /^donnes-nom-.+\.(json|pbn)$/.test(String(name))&&!/(?:^|\D)(?:19|20|21)\d{2}[-_]?\d{2}[-_]?\d{2}(?!\d)/.test(name);}
 
 function markGhTokenBad(){
   try{
@@ -3592,7 +3738,7 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
 // ============================================================
 // Mode privé : aucun service worker ne doit mettre en cache les réponses GitHub authentifiées.
 // On désinscrit aussi l'ancien SW cache-first des versions précédentes.
-if('serviceWorker' in navigator){
+if('serviceWorker' in navigator&&typeof navigator.serviceWorker.getRegistrations==='function'){
   // Les autres applications GitHub Pages partagent cette origine : ne jamais toucher leurs scopes.
   const appScope=new URL('./',location.href);
   navigator.serviceWorker.getRegistrations().then(regs=>Promise.all(regs.filter(r=>{
@@ -4001,8 +4147,9 @@ function validSessionDate(y,m,d) {
 }
 function sessionIdentity(filename) {
   const stem=String(filename).replace(/\.(pbn|dup|dlm|json)$/i,'');
-  const matches=stem.matchAll(/(?<!\d)(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)/g);
-  for(const m of matches){
+  const pattern=/(\d{4})[-_]?(\d{2})[-_]?(\d{2})(?!\d)/g;let m;
+  while((m=pattern.exec(stem))!==null){
+    if(m.index>0&&/\d/.test(stem[m.index-1]))continue;
     const date=validSessionDate(m[1],m[2],m[3]);
     if(date){
       const suffix=stem.slice(m.index+m[0].length).match(/^#\d+/)?.[0]||'';
@@ -4499,7 +4646,7 @@ function manualImportCountdownText(started,estimated,now=Date.now()){
 async function calculateManualPbn(name,bytes,stillCurrent){
   if(!hasValidGhToken())throw new Error('Accès arbitre requis.');
   if(!bytes.length||bytes.length>512*1024)throw new Error('Fichier vide ou supérieur à 512 Ko.');
-  const id=crypto.randomUUID();
+  const id=mvtUUID();
   const request='manual-import/requests/'+id+'.json';
   const result='manual-import/results/'+id+'.json';
   const token=getToken();
@@ -5835,6 +5982,12 @@ function setGmailDiagnostic(snapshot){
 function openGmailDiagnostic(){
   if(!hasValidGhToken()||!gmailDiagnosticSnapshot||gmailDiagnosticSnapshot.color!=='#f87171')return;
   const dialog=document.getElementById('gmail-diagnostic');
+  if(typeof dialog.showModal!=='function'){
+    const snapshot=gmailDiagnosticSnapshot;
+    if(snapshot.retryable){void mvtDialog('Diagnostic Gmail',snapshot.message+'\n\nRelancer les imports en attente ?', {ok:'Relancer'}).then(ok=>{if(ok&&hasValidGhToken())void retryGmailImports();});}
+    else alert(snapshot.message);
+    return;
+  }
   if(!dialog.open){document.getElementById('gmail-diagnostic-feedback').textContent='';dialog.showModal();}
   renderGmailDiagnostic();
 }
@@ -5849,7 +6002,7 @@ async function retryGmailImports(){
     const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
     if(!valid())return;
     if(config.enabled!==true)throw new Error('Import désactivé');
-    const result=await ghUpload('gmail-import/retry.json',JSON.stringify({requestedAt:new Date().toISOString(),nonce:crypto.randomUUID()}));
+    const result=await ghUpload('gmail-import/retry.json',JSON.stringify({requestedAt:new Date().toISOString(),nonce:mvtUUID()}));
     if(!valid())return;
     if(!result.ok)throw new Error(result.msg);
     gmailRetryAt=Date.now();
@@ -5955,7 +6108,7 @@ async function checkGmailNow(){
     if(!hasValidGhToken()||getToken()!==token)return;
     if(config.enabled!==true)throw new Error('Import désactivé');
     const requestedAt=Date.now();
-    const result=await ghUpload('gmail-import/check.json',JSON.stringify({requestedAt,nonce:crypto.randomUUID()}));
+    const result=await ghUpload('gmail-import/check.json',JSON.stringify({requestedAt,nonce:mvtUUID()}));
     if(!hasValidGhToken()||getToken()!==token)return;
     if(!result.ok)throw new Error(result.msg);
     gmailCheckPending=requestedAt;gmailCheckPollAt=0;
@@ -7276,6 +7429,11 @@ installMvtPressFeedback(document,window);
       <p id="mvt-perf-status" role="status" style="font-size:12px;color:var(--text2);margin:4px 0;"></p>
       <textarea id="mvt-perf-report" aria-label="Rapport de diagnostic" readonly rows="6" spellcheck="false" style="width:100%;resize:vertical;min-height:110px;padding:8px;border:1px solid var(--border);border-radius:8px;color:var(--text);background:var(--bg3);font-size:12px;font-family:monospace;"></textarea>
     </details>
+    <div id="mvt-install-panel" hidden style="border-top:1px solid var(--border);padding-top:12px;margin-bottom:16px;">
+      <p style="font-size:14px;font-weight:600;margin-bottom:6px;">Installer MVT</p>
+      <button id="mvt-install-button" hidden class="mvt-theme-choice" type="button" style="width:100%;margin-bottom:6px;">Installer l’application</button>
+      <p id="mvt-install-info" role="status" style="font-size:13px;color:var(--text2);line-height:1.4;"></p>
+    </div>
     <p style="font-size:14px;font-weight:600;margin-bottom:.25rem;">Token GitHub</p>
     <p style="font-size:12px;color:var(--text2);margin-bottom:.75rem;">Permet 5000 req/heure au lieu de 60. Optionnel.</p>
     <div style="position:relative;margin-bottom:.75rem;">
@@ -7299,7 +7457,7 @@ installMvtPressFeedback(document,window);
     <div class="mvt-dialog-actions"><button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Annuler</button><button type="submit" id="mvt-dialog-ok" value="ok">Confirmer</button></div>
   </form>
 </dialog>
-<script src="./mvt-levees-j63.js?v=82"></script>
+<script src="./mvt-levees-j63.js?v=83"></script>
 <script src="./mvt-perf.js?v=1"></script>
 </body>
 </html>

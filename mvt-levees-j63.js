@@ -23,7 +23,7 @@
 (function(root){'use strict';
  const api=typeof module!=='undefined'&&module.exports?require('./mvt-profiles.js'):root.MVTJ33;
  const seats='NESW',suits='SHDC',ranks='23456789TJQKA',camps=['NS','EO'];const sum=a=>a.reduce((x,y)=>x+y,0);
- const norm=deal=>String(deal).replace(/(?<=[.:\s])-(?=[.\s]|$)/g,'');
+ const norm=deal=>String(deal).replace(/([.:\s])-(?=[.\s]|$)/g,'$1');
  const fail=s=>{throw Error(s);};
  function candidates(row,compat){
   const deal=norm(row?.Deal),dd=row?._difficultyDD||{};api.parsePBN(deal);
