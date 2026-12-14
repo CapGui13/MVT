@@ -513,7 +513,7 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
  assert.ok(start>=0&&end>start);
  const source=html.slice(start,end);
  const create=new Function('fetch','localStorage','document','window','getAppGhContext',
-  source+'\nreturn {checkForUpdate};');
+  html.slice(html.indexOf('async function readGitHubJSON('),html.indexOf('function cloneSessionData('))+source+'\nreturn {checkForUpdate};');
  const storage=new Map([['bridge_commit','old'],['bridge_update_check',JSON.stringify({ts:Date.now(),appCommit:'old'})]]);
  const ls={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
  let requests=0,banner=null,replaced='';

@@ -137,10 +137,10 @@ vm.runInContext(html.slice(html.indexOf('function stopGmailMonitor('),html.index
 assert.deepEqual(observed,['s-tournoi','s-delete']);
 assert.equal(timers.size,0,'public has no polling');
 authorized=true;screen='s-tournoi';observerCallback();
-assert.equal(refreshes,1);assert.deepEqual([...timers.values()].map(t=>t.delay).sort((a,b)=>a-b),[1000,20000]);
+assert.equal(refreshes,1);assert.deepEqual([...timers.values()].map(t=>t.delay).sort((a,b)=>a-b),[1000,60000]);
 screen='s-delete';observerCallback();assert.equal(timers.size,2,'shared timers for home and settings');
 screen='s-tournoi';observerCallback();assert.equal(timers.size,2);
-doc.hidden=true;[...timers.values()].find(t=>t.delay===20000).fn();assert.equal(refreshes,1);
+doc.hidden=true;[...timers.values()].find(t=>t.delay===60000).fn();assert.equal(refreshes,1);
 doc.hidden=false;visibilityCallback();assert.equal(refreshes,2);
 screen='s-jeu';observerCallback();assert.equal(timers.size,0,'no polling while arbitrating');assert.equal(countdownNode.textContent,'');
 screen='s-tournoi';observerCallback();assert.equal(refreshes,3);assert.equal(timers.size,2);

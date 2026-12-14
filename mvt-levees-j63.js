@@ -143,14 +143,22 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
  }
  function controller({snapshot,load,draw,verify=validate}){
   let current=null,serial=0,request=null;
+  // Private, in-memory only. Both immutable Git blobs and current contracts must match.
+  const validated=new Map(),limit=3;
+  const cacheKey=ctx=>JSON.stringify([ctx.scope,ctx.sha,ctx.jsonSha,(ctx.deals||[]).map(d=>{const row=ctx.rows?.[Number(d.Board)]||{};return [String(d.Board),String(row.ns||''),String(row.eo||'')];})]);
   function cancel(){request?.abort();request=null;}
+  function remember(key,index){validated.delete(key);validated.set(key,index);while(validated.size>limit)validated.delete(validated.keys().next().value);}
+  function clear(){serial++;cancel();current=null;validated.clear();}
   function update(){const ctx=snapshot();if(!ctx){serial++;cancel();current=null;draw(null,null,'unavailable');return;}
-   if(current&&current.scope===ctx.scope&&current.sha===ctx.sha&&current.jsonSha===ctx.jsonSha&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
-   cancel();const n=++serial,ac=new AbortController();request=ac;current={scope:ctx.scope,sha:ctx.sha,jsonSha:ctx.jsonSha,deals:ctx.deals,rows:ctx.rows,index:null,state:'loading'};draw(ctx,null,'loading');
-   const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&live.scope===ctx.scope&&live.sha===ctx.sha&&live.jsonSha===ctx.jsonSha&&live.deals===ctx.deals&&live.rows===ctx.rows?live:null;};
-   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;current.index=verify(data,ctx.sha,ctx.deals,ctx);current.state='ready';draw(live,current.index,'ready');}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');}).finally(()=>{if(request===ac)request=null;});
+   const key=cacheKey(ctx);
+   if(current&&current.key===key&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
+   cancel();const n=++serial;
+   if(validated.has(key)){const index=validated.get(key);remember(key,index);current={key,deals:ctx.deals,rows:ctx.rows,index,state:'ready'};draw(ctx,index,'ready');return;}
+   const ac=new AbortController();request=ac;current={key,deals:ctx.deals,rows:ctx.rows,index:null,state:'loading'};draw(ctx,null,'loading');
+   const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&cacheKey(live)===key&&live.deals===ctx.deals&&live.rows===ctx.rows?live:null;};
+   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;const index=verify(data,ctx.sha,ctx.deals,ctx);remember(key,index);current.index=index;current.state='ready';draw(live,index,'ready');}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');}).finally(()=>{if(request===ac)request=null;});
   }
-  return {update,refresh(){current=null;update();}};
+  return {update,refresh(){if(current)validated.delete(current.key);current=null;update();},clear};
  }
  function install(){
   if(!api||!root.MVTJ62||root.MVTLeveesJ63Installed)return;
@@ -218,15 +226,17 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    }
    const legend=node('small');legend.append(node('span','+n'),document.createTextNode(' : coupes gagnantes dans la couleur demandée, déjà incluses dans le total.'));legend.firstChild.className='mvt-ruff';
    legend.style.cssText='display:block;font-size:11px;color:var(--text2,inherit);';panel.append(table,legend);if(warning)panel.append(warning);if(mode!=='reference'||profile!==null||lead!==null){const active=node('small','Plan '+(profile!==null?'observé '+(profile+1):mode==='selected'?'J62 — expérimental':'de référence')+(lead?' · entame '+lead:''));active.style.cssText='display:block;font-size:11px;';panel.append(active);}controls.append(node('p','Couverture : '+result.openingCoverage+'/'+result.optimalOpenings+' entames optimales documentées.'));panel.append(controls);
+   let rangesBuilt=false;const populateRanges=()=>{if(rangesBuilt)return;rangesBuilt=true;
    const details=controls;details.append(node('small','Une ligne optimale DDS observée, non une répartition obligatoire. Les levées hors coupe ne sont pas toutes garanties.'));
    const rangeTable=node('table');rangeTable.style.cssText=table.style.cssText;rangeTable.setAttribute('aria-label','Fourchettes observées');const rh=node('tr');for(const s of ['Camp',...suits]){const th=node('th',s);th.scope='col';rh.append(th);}rangeTable.append(rh);
    for(const c of camps){const tr=node('tr');tr.append(node('td',c));for(let i=0;i<4;i++){const vals=r.profiles.map(q=>q.camps[c].tricks[i]),lo=Math.min(...vals),hi=Math.max(...vals);tr.append(node('td',lo===hi?String(lo):lo+'–'+hi));}rangeTable.append(tr);}
    details.append(node('p','Fourchettes par couleur gagnante (coupes comptées à l’atout)'),rangeTable,node('small','Les bornes ne sont ni des garanties ni des quotas indépendants : choisir une répartition complète dans la liste.'));
+   };if(controls.open)populateRanges();else controls.addEventListener('toggle',()=>{if(controls.isConnected&&controls.open)populateRanges();});
    host.append(panel);
   }
-  const c=controller({snapshot,load,draw,verify:validateReference});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();
+  const c=controller({snapshot,load,draw,verify:validateReference});const safeUpdate=()=>{try{c.update();}catch(_){document.getElementById('visu-content')?.querySelector('#mvt-levees-j63')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>c.clear();
   const screen=document.getElementById('s-visu');if(screen)new MutationObserver(()=>{if(!screen.classList.contains('active'))c.update();}).observe(screen,{attributes:true,attributeFilter:['class']});
-  root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key===null)c.update();});
+  root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key==='gh_token_scope'||e.key===null){c.clear();c.update();}});
  }
  const exports={validate,controller,install,readRaw};if(typeof module==='object'&&module.exports)module.exports=exports;else{root.MVTLeveesJ41=exports;}
 })(globalThis);
