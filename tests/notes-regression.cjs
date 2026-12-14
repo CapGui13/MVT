@@ -332,8 +332,8 @@ const chipStart=html.indexOf('async function saveListeDonneChip(');
 const chipEnd=html.indexOf('function showScreen(',chipStart);
 let chipToken='t',chipValid=true,uploadResolve,renderCount=0,notices=[];
 const chipWindow={_donnesFichier:'a.json'};
-const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return null;}function recordSessionRevision(){}'+html.slice(sessionStart,sessionEnd)+'\n'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
-function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textContent:'nouveau',style:{},setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),attrs};}
+const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return null;}function recordSessionRevision(){}'+html.slice(sessionStart,sessionEnd)+'\n'+html.slice(html.indexOf('function ffbListRestoreValue('),html.indexOf('function renderFfbListeDonnes('))+'\n'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
+function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textContent:'nouveau',style:{},setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),hasAttribute:k=>attrs.has(k),attrs};}
 (async()=>{
   let el=chipEl(),p=chipApi.save(1,'noteNs','nouveau',el);
   assert.equal(chipApi.data()[1].noteNs,'ancien');assert.equal(el.attrs.get('aria-busy'),'true');
@@ -444,14 +444,14 @@ console.log('MVT competition player: single seat filtering passed.');
 // when the asynchronous PBN or difficulty report arrives, restore on back.
 {
  const navStart=html.indexOf('function goTo(to)'),navEnd=html.indexOf('// Groupe les entrées DB',navStart);
- const visuStart=html.indexOf('async function openVisu(boardNum)'),visuEnd=html.indexOf('function visuSessionRow(',visuStart);
- const build=new Function('document','window','requestAnimationFrame','readSessionPbn','difficultyStore',"\n const appScreens=['s-liste-donnes','s-visu','s-gen2'],refereeScreens=new Set(appScreens),screenScrollPos={};\n let navHistory=[],pendingSessionOpen=null,par63Generation=0,par63Entry=null,par63Cache=null,visuDeals=[],visuIdx=0,visuSessionRows={},donnes={},donnesData={},pbnFile=null;\n const _visuCache=window.warm?{'gh:session.pbn':[]}:{}; \n const isRestrictedGhToken=()=>false,hasValidGhToken=()=>true,getToken=()=> 'token',difficultyScope=()=> 'scope';\n const cancelSessionOpen=()=>{},stopDifficultyRefresh=()=>{},stopMobileSessionPrefetch=()=>{},scheduleDifficultyRefresh=()=>{},applyVisuDifficulty=()=>{},visuRender=()=>{};\n "+
+ const visuStart=html.indexOf('function resetVisuScroll()'),visuEnd=html.indexOf('function visuSessionRow(',visuStart);
+ const build=new Function('document','window','requestAnimationFrame','readSessionPbn','difficultyStore',"\n const appScreens=['s-liste-donnes','s-visu','s-gen2','s-jeu'],refereeScreens=new Set(appScreens),screenScrollPos={};\n let navHistory=[],pendingSessionOpen=null,par63Generation=0,par63Entry=null,par63Cache=null,visuDeals=[],visuIdx=0,visuSessionRows={},donnes={},donnesData={},pbnFile=null,visuOpenedFromGame=false,visuOpenedContext=null,visuRoundContext=null;\n const _visuCache=window.warm?{'gh:session.pbn':[]}:{}; \n const isRestrictedGhToken=()=>false,hasValidGhToken=()=>true,getToken=()=> 'token',difficultyScope=()=> 'scope';\n const cancelSessionOpen=()=>{},stopDifficultyRefresh=()=>{},stopMobileSessionPrefetch=()=>{},scheduleDifficultyRefresh=()=>{},applyVisuDifficulty=()=>{},visuRender=()=>{};\n "+
  html.slice(navStart,navEnd)+html.slice(visuStart,visuEnd)+
  '\nreturn {openVisu,goBack,visuNav,screenScrollPos};');
  function setup(warm){
   const frames=[],calls=[],els=new Map();let resolvePbn,resolveDifficulty;
   const pbn=new Promise(r=>resolvePbn=r),difficulty=new Promise(r=>resolveDifficulty=r);
-  for(const id of ['s-liste-donnes','s-visu','s-gen2','visu-content','visu-prev','visu-next','visu-ctr']){
+  for(const id of ['s-liste-donnes','s-visu','s-gen2','s-jeu','visu-content','visu-prev','visu-next','visu-ctr']){
    let active=id==='s-liste-donnes';els.set(id,{innerHTML:id==='visu-content'?'previous diagram':'',classList:{contains:()=>active,add:()=>{active=true;},remove:()=>{active=false;}}});
   }
   const doc={getElementById:id=>els.get(id)};
