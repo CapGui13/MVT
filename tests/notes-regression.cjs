@@ -509,7 +509,7 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
 // Update detection is per full document startup, never throttled by a persisted TTL.
 {
  const start=html.indexOf('// Une vérification au vrai démarrage de la page');
- const end=html.indexOf('// Un chargement complet = une vérification',start);
+ const end=html.indexOf('// Diagnostic discret',start);
  assert.ok(start>=0&&end>start);
  const source=html.slice(start,end);
  const create=new Function('fetch','localStorage','document','window','getAppGhContext',
