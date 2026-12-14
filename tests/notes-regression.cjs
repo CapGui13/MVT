@@ -542,9 +542,16 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
 // The visible build label matches the embedded version; reload is independent of the update API.
 {
  const version=html.match(/<meta name="mvt-app-version" content="([^"]+)"\/>/)[1];
- assert.equal(html.split('Version '+version+'</span>').length-1,2);
+ const placeholders=[...html.matchAll(/class="mvt-loaded-version"/g)];assert.equal(placeholders.length,2);
+ const labels=placeholders.map(()=>({children:[],replaceChildren(){this.children=[];},append(...nodes){this.children.push(...nodes);}}));
+ const vStart=html.indexOf('function showLoadedAppVersion(){'),vEnd=html.indexOf('\nshowLoadedAppVersion();',vStart);
+ assert.ok(vStart>=0&&vEnd>vStart);
+ const show=new Function('document',html.slice(vStart,vEnd)+'\nreturn showLoadedAppVersion;')({
+  querySelector:()=>({content:version}),querySelectorAll:()=>labels,createElement:()=>({style:{}})
+ });
+ show();for(const label of labels){assert.equal(label.title,version);assert.equal(label.children[0].textContent,'Version '+version.slice(0,10));assert.equal(label.children[1].textContent,'FFB V'+version.split('ffb')[1]);}
  assert.equal(html.split('onclick="forceAppReload();"').length-1,2);
- const start=html.indexOf('function forceAppReload(){'),end=html.indexOf('// Un chargement complet',start);
+ const start=html.indexOf('function forceAppReload(){'),end=html.indexOf('// Diagnostic discret',start);
  let destination='';
  const reload=new Function('window',html.slice(start,end)+'\nreturn forceAppReload;')({location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{destination=v;}}});
  reload();

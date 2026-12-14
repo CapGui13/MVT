@@ -20,6 +20,14 @@ const tick=()=>new Promise(r=>setImmediate(r));
  const read=reader((url,opt)=>new Promise((resolve,reject)=>opt.signal.addEventListener('abort',()=>{aborted=true;reject(Error('aborted'));})));
  await assert.rejects(read('https://example.invalid',{},5),/délai de lecture/);assert.equal(aborted,true);
  const good=reader(async()=>({ok:true,json:async()=>({ok:1})}));assert.deepEqual((await good('x')).data,{ok:1});
+ const cloneStart=html.indexOf('function cloneSessionData('),cloneEnd=html.indexOf('let sessionDirectory=',cloneStart);
+ const makeClone=new Function('structuredClone',html.slice(cloneStart,cloneEnd)+'\nreturn {cloneSessionData,sessionCachePayload};');
+ for(const native of [undefined,structuredClone]){
+  const cache=makeClone(native),entry=cache.sessionCachePayload({1:{ns:'4P'}});
+  if(!native)assert.equal(typeof entry.text,'string','older devices serialize once');
+  const copy=cache.cloneSessionData(entry);copy[1].ns='3SA';
+  assert.equal(cache.cloneSessionData(entry)[1].ns,'4P','cache isolated from caller edits');
+ }
  assert.ok(html.includes('snapshot.missing.slice(0,12)'));
  assert.ok(html.includes("scope.pathname.startsWith(appScope.pathname)"));
  console.log('Performance V36: scoped bounded report cache, revisions, eviction and timeout passed.');
