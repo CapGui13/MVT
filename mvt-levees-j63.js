@@ -198,30 +198,24 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   }
   function appendOpening(panel,r,referenceReport){
    const advice=root.MVTJ62.openingAdvice(r);
-   const explanation=referenceReport?'le résultat à double-mort du contrat de référence':'les levées du PAR à double-mort';
-   panel.append(node('small','Entame : '+seatName(advice.seat)+' · '+advice.good.length+'/13 cartes préservent '+explanation+'.'));
+   const explanation=referenceReport?'le résultat à double-mort du contrat de référence':'le PAR à double-mort';
    if(advice.kind==='card'&&advice.good.length===1&&advice.bad.length===12){
     const warning=node('div');warning.className='mvt-opening-unique';
     const top=node('div');top.className='mvt-opening-unique-top';
     const label=node('span','ENTAME IMPÉRATIVE');label.className='mvt-opening-unique-label';
     const value=openingCard(advice.good[0]);value.classList.add('mvt-opening-unique-card');
-    const desc=node('div','Seule entame permettant de préserver '+explanation+'.');desc.className='mvt-opening-unique-desc';
-    top.append(label,value);warning.append(top,desc);panel.append(warning);
+    warning.title='Seule entame permettant de préserver '+explanation+'.';
+    top.append(label,value);warning.append(top);panel.append(warning);
    }else{
     const warning=node('div');warning.className='mvt-opening-advice';
-    if(!advice.bad.length)warning.textContent='Toutes les entames préservent le résultat à double-mort.';
+    if(!advice.bad.length)warning.textContent=referenceReport?'Toutes les entames préservent le résultat DDS.':'Toutes les entames préservent le PAR.';
     else for(const part of advice.text.split(/([♠♥♦♣])[\uFE0E\uFE0F]?/g)){
      if(!part)continue;const i=suits.indexOf(part);
      if(i>=0){const symbol=node('span',part+'\uFE0E');symbol.className='mvt-note-suit mvt-note-suit-'+['p','c','k','t'][i];warning.append(symbol);}
      else warning.append(document.createTextNode(part));
     }
+    warning.title='Analyse à double-mort — entame : '+seatName(advice.seat)+'.';
     panel.append(warning);
-   }
-   for(const [name,list,kind] of [['Entames optimales',advice.good,'good'],['Entames qui filent',advice.bad,'bad']]){
-    if(!list.length)continue;
-    const group=node('div');group.className='mvt-opening-group';
-    const label=node('strong',name+' ('+list.length+')');label.className='mvt-opening-'+kind;group.append(label);
-    for(const card of list)group.append(openingCard(card));panel.append(group);
    }
   }
   function renderParOpening(panel,ctx,index,state){
@@ -232,12 +226,11 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    const position=cs.positions.find(p=>p.key===parChosen)||cs.positions[0],r=index.get(position.key);
    if(!r){panel.append(node('p','Analyse de l’entame indisponible pour cette position.'));return;}
    const format=p=>p.labels[0].replace('NT','SA').replace(/([1-7])([SHDC])/,(_,l,t)=>l+suits['SHDC'.indexOf(t)]);
-   openingContext(panel,position,format(position),false);
    if(cs.positions.length>1){
     const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant pour l’analyse de l’entame');pick.style.cssText='width:100%;margin:6px 0;';
-    for(const p of cs.positions){const o=node('option',format(p)+' par '+seatName(p.declarer));o.value=p.key;pick.append(o);}
+    for(const p of cs.positions){const o=node('option','PAR : '+format(p)+' par '+seatName(p.declarer)+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}
     pick.value=position.key;pick.onchange=()=>{parChosen=pick.value;draw(ctx,index,state);};panel.append(pick);
-   }
+   }else openingContext(panel,position,format(position),false);
    appendOpening(panel,r,false);
   }
   function draw(ctx,index,state){
@@ -261,14 +254,14 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    if(!ref){const reason=meta.reason||'Aucun contrat de référence.';panel.append(node('p',reason));opening.append(node('p',reason));mount();return;}
    const cs=api.candidates({...ctx.deal,ParContract:ref.par},root.MVTJ41ParCompat);if(!cs.positions.length){panel.append(node('p','Position DDS indisponible.'));opening.append(node('p','Position DDS indisponible.'));mount();return;}
    const sig=ctx.sha+'|'+ctx.jsonSha+'|'+ref.label+'|'+cs.positions.map(p=>p.key).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
-   const pick=node('select');pick.setAttribute('aria-label','Déclarant du contrat annoncé retenu');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option',frenchSeat(p.declarer)+' · '+ref.label+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
+   const pick=node('select');pick.setAttribute('aria-label','Déclarant du contrat annoncé retenu');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option','Référence : '+ref.label+' par '+seatName(p.declarer)+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
    const r=index.get(chosen);if(!r){panel.append(node('p','Répartition indisponible.'));opening.append(node('p','Analyse de l’entame indisponible.'));mount();return;}
-   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});opening.append(pick);if(cs.positions.length===1)pick.hidden=true;const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small');contextLabel.className='mvt-tricks-context';const contractLabel=node('span');contractLabel.className='mvt-tricks-contract';if(typeof root.ffbListContractHTML==='function')contractLabel.innerHTML=root.ffbListContractHTML(ref.label);else contractLabel.textContent=ref.label;const seatLabel=({N:'Nord',S:'Sud',E:'Est',W:'Ouest',O:'Ouest'})[position.declarer]||frenchSeat(position.declarer);contextLabel.append(contractLabel,document.createTextNode(' par '+seatLabel+' · '+position.target+' levées à double-mort'));panel.append(contextLabel);openingContext(opening,position,ref.label,true);
+   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});if(cs.positions.length>1)opening.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small');contextLabel.className='mvt-tricks-context';const contractLabel=node('span');contractLabel.className='mvt-tricks-contract';if(typeof root.ffbListContractHTML==='function')contractLabel.innerHTML=root.ffbListContractHTML(ref.label);else contractLabel.textContent=ref.label;const seatLabel=({N:'Nord',S:'Sud',E:'Est',W:'Ouest',O:'Ouest'})[position.declarer]||frenchSeat(position.declarer);contextLabel.append(contractLabel,document.createTextNode(' par '+seatLabel+' · '+position.target+' levées à double-mort'));panel.append(contextLabel);if(cs.positions.length===1)openingContext(opening,position,ref.label,true);
    const modePick=node('select');modePick.setAttribute('aria-label','Mode de sélection');modePick.style.cssText='width:100%;margin:6px 0;';
    for(const [id,label] of [['reference','Référence (défaut)'],['selected','Sélection J62 — expérimentale']]){const o=node('option',label);o.value=id;modePick.append(o);}modePick.value=mode;modePick.onchange=()=>{controlsOpen=controls.open;mode=modePick.value;profile=null;lead=null;draw(ctx,index,state);};controls.append(modePick);
    const sel=node('select');sel.setAttribute('aria-label','Répartition observée');sel.style.cssText='width:100%;margin:6px 0;';const defaultOption=node('option','Plan du mode choisi');defaultOption.value='';sel.append(defaultOption);for(let i=0;i<r.profiles.length;i++){const o=node('option','Répartition '+(i+1));o.value=String(i);sel.append(o);}sel.value=profile===null?'':String(profile);sel.onchange=()=>{controlsOpen=controls.open;profile=sel.value===''?null:+sel.value;lead=null;draw(ctx,index,state);};controls.append(sel);
    appendOpening(opening,r,true);
-   const lp=node('select');lp.setAttribute('aria-label','Entame optimale DDS');lp.style.cssText='width:100%;margin:6px 0;';const any=node('option','Toutes les entames documentées');any.value='';lp.append(any);for(const card of r.j62.optimalOpeningCards){const o=node('option',({K:'R',Q:'D',J:'V',T:'10'}[card[1]]||card[1])+suits['SHDC'.indexOf(card[0])]);o.value=card;lp.append(o);}lp.value=lead||'';lp.onchange=()=>{controlsOpen=controls.open;lead=lp.value||null;draw(ctx,index,state);};opening.append(node('small','Filtrer les levées par couleur selon une entame optimale (facultatif)'),lp);
+   const lp=node('select');lp.setAttribute('aria-label','Entame optimale DDS');lp.style.cssText='width:100%;margin:6px 0;';const any=node('option','Toutes les entames documentées');any.value='';lp.append(any);for(const card of r.j62.optimalOpeningCards){const o=node('option',({K:'R',Q:'D',J:'V',T:'10'}[card[1]]||card[1])+suits['SHDC'.indexOf(card[0])]);o.value=card;lp.append(o);}lp.value=lead||'';lp.onchange=()=>{controlsOpen=controls.open;lead=lp.value||null;draw(ctx,index,state);};controls.append(lp);
    const result=root.MVTJ62.choose(r,{mode,lead,profile});if(result.status!=='observed'){panel.append(node('p','Aucun témoin observé pour cette répartition et cette entame.'));panel.append(controls);mount();return;}
    // J68: represent each winning trick exactly once, by winning suit outside ruffs,
    // and by the suit led for winning ruffs. Both vectors come from the SAME witness.
