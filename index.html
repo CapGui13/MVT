@@ -1033,18 +1033,27 @@ html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main .mvt-tricks-total
 @media(max-width:350px){html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-tricks-main td{font-size:16px}}
 
 /* Encadré réservé à une seule carte d'entame optimale. */
-#s-visu #mvt-levees-j63 .mvt-opening-unique{margin:8px 0 0;padding:9px 10px;border:1px solid #705638;border-radius:6px;background:#3a2d20;color:#f5d5a5;line-height:1.35;overflow-wrap:anywhere}
-#s-visu #mvt-levees-j63 .mvt-opening-unique-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-#s-visu #mvt-levees-j63 .mvt-opening-unique-label{font-size:12px;font-weight:750;letter-spacing:.25px}
-#s-visu #mvt-levees-j63 .mvt-opening-unique-card{font-size:24px;line-height:1.1;white-space:nowrap;flex-shrink:0;color:var(--text)}
-#s-visu #mvt-levees-j63 .mvt-opening-unique-desc{margin-top:5px;font-size:12px}
-@media(prefers-color-scheme:light){#s-visu #mvt-levees-j63 .mvt-opening-unique{background:#fff3e1;border-color:#ecd8b9;color:#795323}}
-html.mvt-theme-ffb #s-visu #mvt-levees-j63 .mvt-opening-unique{background:#fff3e1;border-color:#ecd8b9;color:#795323}
-html.mvt-theme-ffb-dark #s-visu #mvt-levees-j63 .mvt-opening-unique{background:#3a2d20;border-color:#705638;color:#f5d5a5}
-html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-opening-unique-label{font-size:16px}
-html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-opening-unique-card{font-size:30px}
-html.mvt-s-large-text #s-visu #mvt-levees-j63 .mvt-opening-unique-desc{font-size:16px}
+#s-visu #mvt-opening-analysis .mvt-opening-unique{margin:8px 0 0;padding:9px 10px;border:1px solid #705638;border-radius:6px;background:#3a2d20;color:#f5d5a5;line-height:1.35;overflow-wrap:anywhere}
+#s-visu #mvt-opening-analysis .mvt-opening-unique-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#s-visu #mvt-opening-analysis .mvt-opening-unique-label{font-size:12px;font-weight:750;letter-spacing:.25px}
+#s-visu #mvt-opening-analysis .mvt-opening-unique-card{font-size:24px;line-height:1.1;white-space:nowrap;flex-shrink:0;color:var(--text)}
+#s-visu #mvt-opening-analysis .mvt-opening-unique-desc{margin-top:5px;font-size:12px}
+@media(prefers-color-scheme:light){#s-visu #mvt-opening-analysis .mvt-opening-unique{background:#fff3e1;border-color:#ecd8b9;color:#795323}}
+html.mvt-theme-ffb #s-visu #mvt-opening-analysis .mvt-opening-unique{background:#fff3e1;border-color:#ecd8b9;color:#795323}
+html.mvt-theme-ffb-dark #s-visu #mvt-opening-analysis .mvt-opening-unique{background:#3a2d20;border-color:#705638;color:#f5d5a5}
+html.mvt-s-large-text #s-visu #mvt-opening-analysis .mvt-opening-unique-label{font-size:16px}
+html.mvt-s-large-text #s-visu #mvt-opening-analysis .mvt-opening-unique-card{font-size:30px}
+html.mvt-s-large-text #s-visu #mvt-opening-analysis .mvt-opening-unique-desc{font-size:16px}
 
+#s-visu #mvt-opening-analysis .mvt-opening-context{display:block;color:var(--text2);font-size:12px;line-height:1.4;margin:2px 0 8px}
+#s-visu #mvt-opening-analysis .mvt-opening-advice{font-size:13px;font-weight:650;line-height:1.45;margin:8px 0;overflow-wrap:anywhere}
+#s-visu #mvt-opening-analysis .mvt-opening-group{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;margin:8px 0;line-height:1.45;font-size:13px}
+#s-visu #mvt-opening-analysis .mvt-opening-group strong{flex-basis:100%}
+#s-visu #mvt-opening-analysis .mvt-opening-card{white-space:nowrap;font-weight:650}
+#s-visu #mvt-opening-analysis .mvt-opening-good{color:var(--ns)}
+#s-visu #mvt-opening-analysis .mvt-opening-bad{color:var(--eo)}
+html.mvt-s-large-text #s-visu #mvt-opening-analysis .mvt-opening-context,html.mvt-s-large-text #s-visu #mvt-opening-analysis .mvt-opening-advice,html.mvt-s-large-text #s-visu #mvt-opening-analysis .mvt-opening-group{font-size:17px}
+ 
 /* Colonne d'atout : repère visuel, sans modification des levées. */
 #s-visu #mvt-levees-j63 .mvt-tricks-main{--mvt-trump-bg:#273b5b;--mvt-trump-accent:#9bbaff}
 @media(prefers-color-scheme:light){#s-visu #mvt-levees-j63 .mvt-tricks-main{--mvt-trump-bg:#e3eaf8;--mvt-trump-accent:#203677}}
@@ -7081,7 +7090,7 @@ function visuFoldOpen(key){
   try{return localStorage.getItem('mvt_visu_fold_'+key)!=='0';}catch(e){return true;}
 }
 function initVisuFold(panel,key){
-  if(!panel||!['comments','tricks'].includes(key))return;
+  if(!panel||!['comments','tricks','opening'].includes(key))return;
   const summary=panel.querySelector('summary');
   if(!summary)return;
   let desired=visuFoldOpen(key),animation=null;
@@ -7468,7 +7477,7 @@ installMvtPressFeedback(document,window);
     <div class="mvt-dialog-actions"><button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Annuler</button><button type="submit" id="mvt-dialog-ok" value="ok">Confirmer</button></div>
   </form>
 </dialog>
-<script src="./mvt-levees-j63.js?v=84"></script>
+<script src="./mvt-levees-j63.js?v=85"></script>
 <script src="./mvt-perf.js?v=1"></script>
 </body>
 </html>
