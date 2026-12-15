@@ -245,7 +245,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    const panel=ctx.referenceReport?foldPanel('mvt-levees-j63','Levées par couleur','tricks'):null;
    const opening=foldPanel('mvt-opening-analysis','Analyse de l’entame','opening');
    let showOpening=true;
-   const mount=()=>{if(panel)host.append(panel);if(showOpening)host.append(opening);};
+   const mount=()=>{if(showOpening)host.append(opening);if(panel)host.append(panel);};
    if(state!=='ready'){
     const message=state==='loading'?'Chargement…':'Calcul de l’entame en attente ou indisponible.';
     if(panel)panel.append(node('p',state==='loading'?'Chargement…':'Calcul du contrat de référence en attente ou indisponible.'));
