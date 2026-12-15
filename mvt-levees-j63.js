@@ -197,7 +197,8 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    line.append(document.createTextNode(referenceReport?'Contrat de référence : ':'PAR double-mort : '),label,document.createTextNode(' par '+seatName(position.declarer)+' · '+position.target+' levées DDS'));panel.append(line);
   }
   function appendOpening(panel,r,referenceReport){
-   const advice=root.MVTJ62.openingAdvice(r);
+   const advice=root.MVTJ62.displayOpeningAdvice(r);
+   if(advice.kind==='none')return false;
    const explanation=referenceReport?'le résultat à double-mort du contrat de référence':'le PAR à double-mort';
    if(advice.kind==='card'&&advice.good.length===1&&advice.bad.length===12){
     const warning=node('div');warning.className='mvt-opening-unique';
@@ -208,8 +209,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
     top.append(label,value);warning.append(top);panel.append(warning);
    }else{
     const warning=node('div');warning.className='mvt-opening-advice';
-    if(!advice.bad.length)warning.textContent=referenceReport?'Toutes les entames préservent le résultat DDS.':'Toutes les entames préservent le PAR.';
-    else for(const part of advice.text.split(/([♠♥♦♣])[\uFE0E\uFE0F]?/g)){
+    for(const part of advice.text.split(/([♠♥♦♣])[\uFE0E\uFE0F]?/g)){
      if(!part)continue;const i=suits.indexOf(part);
      if(i>=0){const symbol=node('span',part+'\uFE0E');symbol.className='mvt-note-suit mvt-note-suit-'+['p','c','k','t'][i];warning.append(symbol);}
      else warning.append(document.createTextNode(part));
@@ -217,6 +217,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
     warning.title='Analyse à double-mort — entame : '+seatName(advice.seat)+'.';
     panel.append(warning);
    }
+   return true;
   }
   function renderParOpening(panel,ctx,index,state){
    const cs=api.candidates(ctx.deal,root.MVTJ41ParCompat);
@@ -225,13 +226,16 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    if(sig!==parSignature){parSignature=sig;parChosen=cs.positions[0].key;}
    const position=cs.positions.find(p=>p.key===parChosen)||cs.positions[0],r=index.get(position.key);
    if(!r){panel.append(node('p','Analyse de l’entame indisponible pour cette position.'));return;}
-   const format=p=>p.labels[0].replace('NT','SA').replace(/([1-7])([SHDC])/,(_,l,t)=>l+suits['SHDC'.indexOf(t)]);
-   if(cs.positions.length>1){
+   if(root.MVTJ62.displayOpeningAdvice(r).kind==='none')return false;
+   const format=p=>root.MVTJ62.formatOpeningContract(p.labels[0]);
+   // Keep the default declarer unchanged. Only offer alternative positions with useful advice.
+   const useful=cs.positions.filter(p=>{const row=index.get(p.key);return row&&root.MVTJ62.displayOpeningAdvice(row).kind!=='none';});
+   if(useful.length>1){
     const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant pour l’analyse de l’entame');pick.style.cssText='width:100%;margin:6px 0;';
-    for(const p of cs.positions){const o=node('option','PAR : '+format(p)+' par '+seatName(p.declarer)+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}
+    for(const p of useful){const o=node('option','PAR : '+format(p)+' par '+seatName(p.declarer)+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}
     pick.value=position.key;pick.onchange=()=>{parChosen=pick.value;draw(ctx,index,state);};panel.append(pick);
    }else openingContext(panel,position,format(position),false);
-   appendOpening(panel,r,false);
+   return appendOpening(panel,r,false);
   }
   function draw(ctx,index,state){
    if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
@@ -240,7 +244,8 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    if(!ctx||!ctx.deal)return;
    const panel=ctx.referenceReport?foldPanel('mvt-levees-j63','Levées par couleur','tricks'):null;
    const opening=foldPanel('mvt-opening-analysis','Analyse de l’entame','opening');
-   const mount=()=>{if(panel)host.append(panel);host.append(opening);};
+   let showOpening=true;
+   const mount=()=>{if(panel)host.append(panel);if(showOpening)host.append(opening);};
    if(state!=='ready'){
     const message=state==='loading'?'Chargement…':'Calcul de l’entame en attente ou indisponible.';
     if(panel)panel.append(node('p',state==='loading'?'Chargement…':'Calcul du contrat de référence en attente ou indisponible.'));
@@ -248,7 +253,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
     if(state!=='loading'){const retry=node('button','Réessayer');retry.type='button';retry.onclick=()=>c.refresh();opening.append(retry);retryTimer=setTimeout(()=>{if(!document.hidden&&snapshot())c.refresh();},30000);}
     mount();return;
    }
-   if(!ctx.referenceReport){renderParOpening(opening,ctx,index,state);mount();return;}
+   if(!ctx.referenceReport){showOpening=renderParOpening(opening,ctx,index,state)!==false;mount();return;}
    const meta=index.reference(ctx.deal.Board),sessionRow=visuSessionRow(ctx.deal),ref=meta?.reference;
    if(!meta||meta.ns!==String(sessionRow.ns||'')||meta.eo!==String(sessionRow.eo||'')){panel.append(node('p','Contrats modifiés : publie la séance pour actualiser les levées.'));opening.append(node('p','Publie la séance pour actualiser l’analyse de l’entame.'));mount();return;}
    if(!ref){const reason=meta.reason||'Aucun contrat de référence.';panel.append(node('p',reason));opening.append(node('p',reason));mount();return;}
@@ -256,11 +261,11 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    const sig=ctx.sha+'|'+ctx.jsonSha+'|'+ref.label+'|'+cs.positions.map(p=>p.key).join(';');if(sig!==last){last=sig;chosen=cs.positions[0].key;profile=null;lead=null;controlsOpen=false;}
    const pick=node('select');pick.setAttribute('aria-label','Déclarant du contrat annoncé retenu');pick.style.cssText='width:100%;margin:6px 0;';for(const p of cs.positions){const o=node('option','Référence : '+ref.label+' par '+seatName(p.declarer)+' · '+p.target+' levées DDS');o.value=p.key;pick.append(o);}pick.value=chosen;pick.onchange=()=>{chosen=pick.value;profile=null;lead=null;draw(ctx,index,state);};
    const r=index.get(chosen);if(!r){panel.append(node('p','Répartition indisponible.'));opening.append(node('p','Analyse de l’entame indisponible.'));mount();return;}
-   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});if(cs.positions.length>1)opening.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small');contextLabel.className='mvt-tricks-context';const contractLabel=node('span');contractLabel.className='mvt-tricks-contract';if(typeof root.ffbListContractHTML==='function')contractLabel.innerHTML=root.ffbListContractHTML(ref.label);else contractLabel.textContent=ref.label;const seatLabel=({N:'Nord',S:'Sud',E:'Est',W:'Ouest',O:'Ouest'})[position.declarer]||frenchSeat(position.declarer);contextLabel.append(contractLabel,document.createTextNode(' par '+seatLabel+' · '+position.target+' levées à double-mort'));panel.append(contextLabel);if(cs.positions.length===1)openingContext(opening,position,ref.label,true);
+   const controls=node('details');controls.style.cssText='margin-top:8px;';controls.open=controlsOpen;controls.append(node('summary','Plans alternatifs ('+r.profiles.length+')'));controls.addEventListener('toggle',()=>{if(controls.isConnected)controlsOpen=controls.open;});if(cs.positions.length>1)panel.append(pick);const position=cs.positions.find(p=>p.key===chosen);const contextLabel=node('small');contextLabel.className='mvt-tricks-context';const contractLabel=node('span');contractLabel.className='mvt-tricks-contract';if(typeof root.ffbListContractHTML==='function')contractLabel.innerHTML=root.ffbListContractHTML(ref.label);else contractLabel.textContent=ref.label;const seatLabel=({N:'Nord',S:'Sud',E:'Est',W:'Ouest',O:'Ouest'})[position.declarer]||frenchSeat(position.declarer);contextLabel.append(contractLabel,document.createTextNode(' par '+seatLabel+' · '+position.target+' levées à double-mort'));panel.append(contextLabel);openingContext(opening,position,ref.label,true);
    const modePick=node('select');modePick.setAttribute('aria-label','Mode de sélection');modePick.style.cssText='width:100%;margin:6px 0;';
    for(const [id,label] of [['reference','Référence (défaut)'],['selected','Sélection J62 — expérimentale']]){const o=node('option',label);o.value=id;modePick.append(o);}modePick.value=mode;modePick.onchange=()=>{controlsOpen=controls.open;mode=modePick.value;profile=null;lead=null;draw(ctx,index,state);};controls.append(modePick);
    const sel=node('select');sel.setAttribute('aria-label','Répartition observée');sel.style.cssText='width:100%;margin:6px 0;';const defaultOption=node('option','Plan du mode choisi');defaultOption.value='';sel.append(defaultOption);for(let i=0;i<r.profiles.length;i++){const o=node('option','Répartition '+(i+1));o.value=String(i);sel.append(o);}sel.value=profile===null?'':String(profile);sel.onchange=()=>{controlsOpen=controls.open;profile=sel.value===''?null:+sel.value;lead=null;draw(ctx,index,state);};controls.append(sel);
-   appendOpening(opening,r,true);
+   showOpening=appendOpening(opening,r,true);
    const lp=node('select');lp.setAttribute('aria-label','Entame optimale DDS');lp.style.cssText='width:100%;margin:6px 0;';const any=node('option','Toutes les entames documentées');any.value='';lp.append(any);for(const card of r.j62.optimalOpeningCards){const o=node('option',({K:'R',Q:'D',J:'V',T:'10'}[card[1]]||card[1])+suits['SHDC'.indexOf(card[0])]);o.value=card;lp.append(o);}lp.value=lead||'';lp.onchange=()=>{controlsOpen=controls.open;lead=lp.value||null;draw(ctx,index,state);};controls.append(lp);
    const result=root.MVTJ62.choose(r,{mode,lead,profile});if(result.status!=='observed'){panel.append(node('p','Aucun témoin observé pour cette répartition et cette entame.'));panel.append(controls);mount();return;}
    // J68: represent each winning trick exactly once, by winning suit outside ruffs,
@@ -325,6 +330,59 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   }
   return {kind,text,legal,good,bad,seat:'NESW'[seat]};
  }
- const api={validate,choose,modes,openingAdvice};if(node)module.exports=api;else root.MVTJ62=api;
+ // Display-only bridge heuristics. The original DDS classification is never modified.
+ function displayOpeningAdvice(row){
+  const raw=openingAdvice(row),ss='SHDC',sy=['♠','♥','♦','♣'],honors='AKQJT',fr={K:'R',Q:'D',J:'V',T:'10'};
+  const none={...raw,kind:'none',text:'',relevantBad:[]};
+  if(!raw.bad.length)return none;
+  const bad=new Set(raw.bad),sequenceTails=new Map();
+  for(const s of ss){
+   const held=raw.legal.filter(c=>c[0]===s);
+   // A contiguous head of at least two honors (AK, KQ, QJ, JT, etc.).
+   let n=1;
+   while(n<held.length&&honors.includes(held[n][1])&&honors.indexOf(held[n][1])===honors.indexOf(held[n-1][1])+1)n++;
+   const tail=held.slice(n);
+   if(n>=2&&tail.length&&held.slice(0,n).every(c=>!bad.has(c))&&tail.every(c=>bad.has(c)))sequenceTails.set(s,tail);
+  }
+  const trivial=c=>{
+   const [s,r]=c,held=raw.legal.filter(x=>x[0]===s).map(x=>x[1]);
+   // Preserve the explicitly useful warning under a solid sequence, e.g. AKJ85.
+   if(sequenceTails.get(s)?.includes(c))return false;
+   // Under an ace in a side suit against a trump contract (not leading a small trump).
+   if(ss.includes(row.denom)&&s!==row.denom&&r!=='A'&&held.includes('A'))return true;
+   // Exposed honors in a simple tenace, e.g. KJ or QT, not honors of an intact sequence.
+   const i=honors.indexOf(r);
+   if(i<=0)return false; // Cashing an ace can itself be a meaningful mistake.
+   const adjacent=[i-1,i+1].some(j=>j>=0&&j<honors.length&&held.includes(honors[j]));
+   return !adjacent&&[i-2,i+2].some(j=>j>=0&&j<honors.length&&held.includes(honors[j])&&!held.includes(honors[(i+j)/2]));
+  };
+  const relevantBad=raw.bad.filter(c=>!trivial(c));
+  if(!relevantBad.length)return none;
+  const fmt=c=>(fr[c[1]]||c[1])+sy[ss.indexOf(c[0])];
+  function group(list,negative){
+   return Array.from(ss).flatMap((s,i)=>{
+    const held=raw.legal.filter(c=>c[0]===s),sub=list.filter(c=>c[0]===s);
+    if(!sub.length)return [];
+    if(sub.length===held.length&&sub.length>1)return [sy[i]];
+    const selected=new Set(sub),tail=negative?sequenceTails.get(s):null;
+    const small=held.filter(c=>!honors.includes(c[1]));
+    const grouped=tail?.every(c=>selected.has(c))?tail:small.length>=2&&small.every(c=>selected.has(c))?small:null;
+    if(!grouped)return sub.map(fmt);
+    const rest=sub.filter(c=>!grouped.includes(c));
+    return [...rest.map(fmt),'petit '+sy[i]];
+   });
+  }
+  if(raw.good.length===1)return {...raw,relevantBad,kind:'card',text:'Entame impérative : '+fmt(raw.good[0])};
+  const no=group(relevantBad,true),yes=group(raw.good,false);
+  // When obvious errors were removed, only describe the remaining actual mistakes.
+  if(relevantBad.length!==raw.bad.length)return {...raw,relevantBad,kind:'avoid',text:'Éviter l’entame : '+no.join(', ')};
+  if(new Set(raw.good.map(c=>c[0])).size===1)return {...raw,relevantBad,kind:'suit',text:'Entame impérative : '+yes.join(' ou ')};
+  const avoid=no.join(', '),possible=yes.join(' ou ');
+  return {...raw,relevantBad,kind:'mixed',text:avoid.length<=possible.length?'Éviter l’entame : '+avoid:'Entames possibles : '+possible};
+ }
+ function formatOpeningContract(label){
+  return String(label).replace(/^([1-7])(NT|N|SA|[SHDC])/,(_,l,t)=>l+({NT:'SA',N:'SA',SA:'SA',S:'♠',H:'♥',D:'♦',C:'♣'}[t]));
+ }
+ const api={validate,choose,modes,openingAdvice,displayOpeningAdvice,formatOpeningContract};if(node)module.exports=api;else root.MVTJ62=api;
 })(globalThis);
 globalThis.MVTLeveesJ41.install();
