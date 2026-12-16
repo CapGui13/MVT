@@ -104,6 +104,16 @@ class Test(unittest.TestCase):
             state=json.loads((inbox.parent/"state.json").read_text())["entries"]
             self.assertEqual([state[k]["status"] for k in ("a:0","a:1","b:0")],["filtered","filtered","published"])
             self.assertEqual(len(list(root.glob("*.pbn"))),2)
+            club=json.loads((root/"donnes2026-12-09#1.json").read_text())
+            self.assertNotIn("competition",club)
+            self.assertEqual(club["date"],"2026-12-09")
+            self.assertIn("noteNs",club["1"])
+            self.assertIn("noteEo",club["1"])
+            self.assertNotIn("noteN",club["1"])
+            comp=json.loads((root/"donnes-nom-FCSMP2S1.json").read_text())
+            self.assertIs(comp["competition"],True)
+            self.assertNotIn("date",comp)
+            self.assertIn("noteN",comp["1"])
     def test_score_exports(self):
         empty=b'[Board "2"]\r\n[Deal ""]\r\n[ScoreTable "PairId_NS;PairId_EW;Score_NS"]\r\n1 2 420\r\n'
         with self.assertRaises(ResultsOnlyPBN):
@@ -170,6 +180,14 @@ class Test(unittest.TestCase):
             self.assertEqual(len(list(root.glob("donnes*.pbn"))),4)
             self.assertEqual(records["a:0"]["notification"]["count"],16)
             self.assertEqual(records["a:1"]["notification"]["count"],16)
+            club=json.loads((root/(records["a:0"]["base"]+".json")).read_text())
+            comp=json.loads((root/(records["a:1"]["base"]+".json")).read_text())
+            self.assertNotIn("competition",club)
+            self.assertEqual(club["date"],"2026-12-09")
+            self.assertEqual(len([k for k in club if k.isdigit()]),16)
+            self.assertTrue(all("noteNs" in club[str(n)] and "noteN" not in club[str(n)] for n in range(1,17)))
+            self.assertIs(comp["competition"],True)
+            self.assertTrue(all("noteN" in comp[str(n)] for n in range(1,17)))
             process(root)
             self.assertEqual(len(list(root.glob("donnes*.pbn"))),4)
         self.assertEqual(minimum_boards({}),16)

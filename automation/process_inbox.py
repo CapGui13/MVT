@@ -118,12 +118,19 @@ def publish(root,entry,min_boards=DEFAULT_MIN_BOARDS):
     json_path=root/(base+".json")
     pbn_path.write_text(pbn,encoding="utf-8")
     try:
-        # Conserver le format JSON existant : clés de donnes, avec métadonnée date si présente.
-        result={"competition": True}
+        # Même convention de nommage que l'ancien filtre club/compétition
+        # et le nom de séance MVT. Les imports manuels ne passent pas ici.
+        competition=not bool(identity["date"])
+        result={"competition": True} if competition else {}
         for number, row in data.items():
             ns=row.get("noteNs", row.get("note", ""))
             eo=row.get("noteEo", "")
-            result[number]={**row, "noteN": ns, "noteS": ns, "noteE": eo, "noteO": eo}
+            if competition:
+                result[number]={**row, "noteN": ns, "noteS": ns, "noteE": eo, "noteO": eo}
+            else:
+                result[number]={**row, "noteNs": ns, "noteEo": eo}
+                for field in ("noteN","noteS","noteE","noteO"):
+                    result[number].pop(field,None)
         if identity["date"]:
             result["date"]=identity["date"]
         write_json(json_path,result)
