@@ -81,6 +81,10 @@ timerContext.setGmailCountdown(true,{startedAt:1000000,checkedAt:1002000});
 assert.equal(times.textContent,'00:00','No false reset on unchanged report');
 timerContext.setGmailCountdown(true,{startedAt:tick-2500});
 assert.equal(times.textContent,'04:58','Recalibrate on actual new check');
+timerContext.setGmailCountdown(true,{startedAt:tick,nextCheckAt:tick+10000});
+assert.equal(times.textContent,'00:10','Manual check retains the automatic cycle');
+timerContext.setGmailCountdown(true,{startedAt:tick,nextCheckAt:null});
+assert.equal(times.textContent,'—','Do not invent an automatic schedule');
 timerContext.setGmailCountdown(false,null);
 assert.equal(times.textContent,'');
 console.log('Countdown tests passed: actual start, local tick, zero hold, real reset and disabled state.');
@@ -103,6 +107,8 @@ assert.deepEqual(statusFor([queued],{...error,keys:['other:0']}),['En traitement
 assert.deepEqual(statusFor([{...queued,received:statusNow-26*60000}]),['Traitement en retard','#f87171']);
 assert.deepEqual(statusFor([] ,null,{...healthy,notificationError:true}),['Erreur de confirmation','#f87171']);
 assert.deepEqual(statusFor([],null,{...healthy,status:'error'}),['Erreur Gmail','#f87171']);
+assert.deepEqual(statusFor([],null,{...healthy,triggerWarning:true}),['Déclencheur indisponible','#f87171']);
+assert.deepEqual(statusFor([],null,{...healthy,checkedAt:statusNow-13*60000}),['Vérification en retard','#f87171']);
 assert.deepEqual(statusFor([failed],error,healthy,{...statusConfig,enabled:false}),['Désactivé','var(--text2)']);
 console.log('Import error status tests passed.');
 
@@ -164,20 +170,36 @@ console.log('Diagnostic tests passed: failed file details, workflow stage, resol
 
 let created=0,deleted=0,order=[];
 const previousTrigger={getHandlerFunction:()=> 'pollMvt'};
+const unrelated={getHandlerFunction:()=> 'unrelated'};
+let installed=[previousTrigger,unrelated];
 ctx.ScriptApp={
-  getProjectTriggers:()=>[previousTrigger,{getHandlerFunction:()=> 'unrelated'}],
-  newTrigger:name=>{assert.equal(name,'pollMvt');return {timeBased:()=>({everyMinutes:n=>{assert.equal(n,5);return {create:()=>{created++;order.push('create');}};}})};},
-  deleteTrigger:t=>{assert.equal(t,previousTrigger);deleted++;order.push('delete');}
+  getProjectTriggers:()=>installed.slice(),
+  newTrigger:name=>{assert.equal(name,'pollMvt');return {timeBased:()=>({everyMinutes:n=>{assert.equal(n,5);return {create:()=>{created++;order.push('create');installed.push({getHandlerFunction:()=> 'pollMvt'});}};}})};},
+  deleteTrigger:t=>{assert.notEqual(t,unrelated);deleted++;order.push('delete');installed=installed.filter(x=>x!==t);}
 };
 props.set('MVT_LAST_CHECK_START',String(now-2000));
+props.set('MVT_NEXT_AUTO_CHECK',String(now+123000));
 assert.equal(ctx.pollMvt(now-1000),'checked');
-assert.deepEqual(order,['create','delete'],'Keep previous trigger until new schedule created');
+assert.deepEqual(order,[],'Manual check leaves the automatic trigger untouched');
+assert.equal(read('gmail-import/monitor.json','gmail-monitor').nextCheckAt,now+123000);
 assert.equal(ctx.pollMvt(now-1000),'already-checked','Repeated request does not restart trigger');
-assert.equal(created,1);assert.equal(deleted,1);
+assert.equal(created,0);assert.equal(deleted,0);
 assert.equal(read('gmail-import/monitor.json','gmail-monitor').manualCheckReady,true);
+installed=[unrelated];
+props.set('MVT_LAST_CHECK_START',String(now-2000));
+assert.equal(ctx.pollMvt(now-1000),'checked','Repair missing trigger while checking');
+assert.equal(created,1);assert.equal(deleted,0);
+assert.equal(read('gmail-import/monitor.json','gmail-monitor').nextCheckAt,now+300000);
+ctx.resetMvtTrigger();
+assert.deepEqual(order,['create','create','delete'],'Explicit installation creates before replacing');
+assert.equal(installed.length,2);
 ctx.ScriptApp.newTrigger=()=>{throw new Error('Scheduling failed');};
 assert.throws(()=>ctx.resetMvtTrigger(),/Scheduling failed/);
 assert.equal(deleted,1,'Failed creation preserves old trigger');
+installed=[unrelated];
+props.set('MVT_LAST_CHECK_START',String(now-2000));
+assert.equal(ctx.pollMvt(now-1000),'checked','Broken scheduling does not block Gmail');
+assert.equal(read('gmail-import/monitor.json','gmail-monitor').triggerWarning,true);
 const checkStart=html.indexOf('function gmailCheckState('),checkEnd=html.indexOf('function renderGmailCheck(',checkStart);
 vm.runInContext(html.slice(checkStart,checkEnd),ctx);
 const checkState=(enabled,monitor,pending,t)=>JSON.parse(JSON.stringify(ctx.gmailCheckState(enabled,monitor,pending,t)));
@@ -188,7 +210,7 @@ assert.equal(checkState(false,{manualCheckReady:true},null,300).ready,false);
 assert.equal(checkState(true,{},null,300).ready,false);
 assert.ok(homeTimes<html.indexOf('id="gmail-import-check"',homeTimes)&&html.indexOf('id="gmail-import-check"',homeTimes)<importButton);
 assert.ok(html.includes("ghUpload('gmail-import/check.json'"));
-console.log('Manual check tests passed: actual schedule reset, replay prevention, trigger safety, confirmed timer and restricted UI.');
+console.log('Manual check tests passed: stable scheduling, missing trigger repair, replay prevention, trigger safety, confirmed timer and restricted UI.');
 
 const feedbackStart=html.indexOf('function gmailCheckRefreshTick('),feedbackEnd=html.indexOf('function gmailCheckState(',feedbackStart);
 let requests=0,active=true;

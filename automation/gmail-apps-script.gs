@@ -3,6 +3,7 @@
 const REPO='CapGui13/MVT-Private';
 const API='https://api.github.com/repos/'+REPO+'/contents/';
 const WINDOW_MS=15*60*1000;
+const CHECK_INTERVAL_MS=5*60*1000;
 function github(path, method, body, ref){
   const token=PropertiesService.getScriptProperties().getProperty('MVT_GITHUB_TOKEN');
   if(!token) throw new Error('Propriété MVT_GITHUB_TOKEN manquante');
@@ -164,10 +165,19 @@ function pollMvt(event){
     report={startedAt:Date.now(),status:'ok',recent:[],queued:0,filtered:0,detected:0,manualCheckReady:true};
     const profile=Gmail.Users.getProfile('me');
     if(profile.emailAddress.toLowerCase()!==config.email.toLowerCase())throw new Error('Compte Gmail incorrect');
+    // Un contrôle manuel n'est pas un nouveau cycle de planification.
+    // Ne jamais supprimer le déclencheur périodique sain par un clic sur Check.
     if(manual!==null){
-      resetMvtTrigger();
-      report.startedAt=Date.now();
+      try{ensureMvtTrigger();}catch(e){
+        // Une panne de la planification ne doit pas empêcher la lecture Gmail.
+        report.triggerWarning=true;
+        console.warn('Planification MVT indisponible : '+e.message);
+      }
+    }else{
+      props.setProperty('MVT_NEXT_AUTO_CHECK',String(report.startedAt+CHECK_INTERVAL_MS));
     }
+    const nextAuto=Number(props.getProperty('MVT_NEXT_AUTO_CHECK')||0);
+    report.nextCheckAt=Number.isFinite(nextAuto)&&nextAuto>0?nextAuto:null;
     props.setProperty('MVT_LAST_CHECK_START',String(report.startedAt));
     // La notification ne doit jamais bloquer la réception des nouveaux fichiers.
     try{notifyMvt(config);}catch(e){report.notificationError=true;console.warn('Notification MVT : '+e.message);}
@@ -244,10 +254,22 @@ function installMvtTrigger(){
   if(Gmail.Users.getProfile('me').emailAddress.toLowerCase()!==config.email.toLowerCase())throw new Error('Connecte le compte Gmail prévu');
   resetMvtTrigger();
 }
-function resetMvtTrigger(){
-  const old=ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='pollMvt');
-  // Create first: if Google rejects the new trigger, retain the previous schedule.
+function mvtPeriodicTriggers(){
+  return ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='pollMvt');
+}
+function createMvtPeriodicTrigger(){
   ScriptApp.newTrigger('pollMvt').timeBased().everyMinutes(5).create();
+  PropertiesService.getScriptProperties().setProperty('MVT_NEXT_AUTO_CHECK',String(Date.now()+CHECK_INTERVAL_MS));
+}
+function ensureMvtTrigger(){
+  if(mvtPeriodicTriggers().length)return false;
+  createMvtPeriodicTrigger();
+  return true;
+}
+function resetMvtTrigger(){
+  const old=mvtPeriodicTriggers();
+  // Réinstallation explicite seulement ; créer avant de supprimer l'ancien.
+  createMvtPeriodicTrigger();
   for(const trigger of old)ScriptApp.deleteTrigger(trigger);
 }
 
