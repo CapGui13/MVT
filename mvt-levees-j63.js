@@ -143,25 +143,64 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);controller.abort();if(reader){try{await reader.cancel();}catch(_){}}}
  }
  function controller({snapshot,load,draw,verify=validate}){
-  let current=null,serial=0,request=null;
-  // Private, in-memory only. Both immutable Git blobs and current contracts must match.
-  const validated=new Map(),limit=3;
-  const cacheKey=ctx=>JSON.stringify([ctx.scope,ctx.sha,ctx.jsonSha,ctx.referenceReport!==false,(ctx.deals||[]).map(d=>{const row=ctx.rows?.[Number(d.Board)]||{};return [String(d.Board),String(row.ns||''),String(row.eo||'')];})]);
-  function cancel(){request?.abort();request=null;}
-  function remember(key,index){validated.delete(key);validated.set(key,index);while(validated.size>limit)validated.delete(validated.keys().next().value);}
-  function clear(){serial++;cancel();current=null;validated.clear();}
-  function update(){const ctx=snapshot();if(!ctx){serial++;cancel();current=null;draw(null,null,'unavailable');return;}
-   const key=cacheKey(ctx);
-   if(current&&current.key===key&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
-   cancel();const n=++serial;
-   if(validated.has(key)){const perf=globalThis.MVTPerf?.begin('Rapport de levées en cache');globalThis.MVTPerf?.cache('Levées','hit');const index=validated.get(key);remember(key,index);current={key,deals:ctx.deals,rows:ctx.rows,index,state:'ready'};draw(ctx,index,'ready');globalThis.MVTPerf?.finish(perf);return;}
-   const perf=globalThis.MVTPerf?.begin('Rapport de levées réseau');globalThis.MVTPerf?.cache('Levées','miss');
-   const ac=new AbortController();request=ac;current={key,deals:ctx.deals,rows:ctx.rows,index:null,state:'loading'};draw(ctx,null,'loading');
-   const liveContext=()=>{const live=snapshot();return n===serial&&!ac.signal.aborted&&live&&cacheKey(live)===key&&live.deals===ctx.deals&&live.rows===ctx.rows?live:null;};
-   Promise.resolve().then(()=>load(ctx,ac.signal,()=>!!liveContext())).then(data=>{const live=liveContext();if(!live)return;const index=verify(data,ctx.sha,ctx.deals,ctx);remember(key,index);current.index=index;current.state='ready';draw(live,index,'ready');globalThis.MVTPerf?.finish(perf);}).catch(()=>{const live=liveContext();if(!live)return;current.state='unavailable';draw(live,null,'unavailable');globalThis.MVTPerf?.fail(perf);}).finally(()=>{if(request===ac)request=null;});
+   let current=null,request=null;
+   // Private, in-memory only. Both immutable Git blobs and current contracts must match.
+   const validated=new Map(),limit=3;
+   const cacheKey=ctx=>JSON.stringify([ctx.scope,ctx.sha,ctx.jsonSha,ctx.referenceReport!==false,(ctx.deals||[]).map(d=>{const row=ctx.rows?.[Number(d.Board)]||{};return [String(d.Board),String(row.ns||''),String(row.eo||'')];})]);
+   function cancel(){const job=request;request=null;job?.controller.abort();}
+   function remember(key,index){validated.delete(key);validated.set(key,index);while(validated.size>limit)validated.delete(validated.keys().next().value);}
+   function clear(){cancel();current=null;validated.clear();}
+   function liveView(key){
+    const live=snapshot();
+    return live&&current?.key===key&&cacheKey(live)===key&&current.deals===live.deals&&current.rows===live.rows?live:null;
+   }
+   function backgroundValid(job){return !!job?.backgroundValid?.();}
+   function start(ctx,key,valid=null){
+    if(request?.key===key&&cacheKey(request.ctx)===key){
+     if(valid)request.backgroundValid=valid;
+     globalThis.MVTPerf?.cache('Levées','shared');
+     return;
+    }
+    cancel();
+    const perf=globalThis.MVTPerf?.begin('Rapport de levées réseau');globalThis.MVTPerf?.cache('Levées','miss');
+    const job={key,ctx,controller:new AbortController(),backgroundValid:valid};
+    request=job;
+    const stillCurrent=()=>request===job&&!job.controller.signal.aborted&&cacheKey(ctx)===key&&(backgroundValid(job)||!!liveView(key));
+    Promise.resolve().then(()=>load(ctx,job.controller.signal,stillCurrent)).then(data=>{
+     if(!stillCurrent())return;
+     const index=verify(data,ctx.sha,ctx.deals,ctx);
+     if(!stillCurrent())return;
+     remember(key,index);
+     const live=liveView(key);
+     if(live){current.index=index;current.state='ready';draw(live,index,'ready');}
+     globalThis.MVTPerf?.finish(perf);
+    }).catch(()=>{
+     if(!stillCurrent())return;
+     const live=liveView(key);
+     if(live){current.state='unavailable';draw(live,null,'unavailable');}
+     globalThis.MVTPerf?.fail(perf);
+    }).finally(()=>{if(request===job)request=null;});
+   }
+   function prefetch(ctx,valid){
+    if(!ctx||!valid())return;
+    const key=cacheKey(ctx),stillValid=()=>valid()&&cacheKey(ctx)===key;
+    if(request&&request.key!==key)cancel();
+    if(validated.has(key)){remember(key,validated.get(key));return;}
+    // No rendering, no retries and only one download at a time.
+    start(ctx,key,stillValid);
+   }
+   function update(){
+    const ctx=snapshot();
+    if(!ctx){current=null;if(!backgroundValid(request))cancel();draw(null,null,'unavailable');return;}
+    const key=cacheKey(ctx);
+    if(current&&current.key===key&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
+    if(request&&request.key!==key)cancel();
+    if(validated.has(key)){const perf=globalThis.MVTPerf?.begin('Rapport de levées en cache');globalThis.MVTPerf?.cache('Levées','hit');const index=validated.get(key);remember(key,index);current={key,deals:ctx.deals,rows:ctx.rows,index,state:'ready'};draw(ctx,index,'ready');globalThis.MVTPerf?.finish(perf);return;}
+    current={key,deals:ctx.deals,rows:ctx.rows,index:null,state:'loading'};draw(ctx,null,'loading');
+    start(ctx,key);
+   }
+   return {update,prefetch,refresh(){if(current){validated.delete(current.key);if(request?.key===current.key)cancel();}current=null;update();},clear};
   }
-  return {update,refresh(){if(current)validated.delete(current.key);current=null;update();},clear};
- }
  function install(){
   if(!api||!root.MVTJ62||root.MVTLeveesJ63Installed)return;
   const old=root.visuRender;if(typeof old!=='function')return;
@@ -304,7 +343,21 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    mount();
   }
   const verify=(body,sha,deals,ctx)=>ctx.referenceReport===false?root.MVTJ62.validate(body,sha,deals):validateReference(body,sha,deals,ctx);
-  const c=controller({snapshot,load,draw,verify});const safeUpdate=()=>{try{c.update();}catch(_){const host=document.getElementById('visu-content');host?.querySelector('#mvt-levees-j63')?.remove();host?.querySelector('#mvt-opening-analysis')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>{c.clear();if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}chosen=null;profile=null;lead=null;last=null;controlsOpen=false;};
+  const c=controller({snapshot,load,draw,verify});const safeUpdate=()=>{try{c.update();}catch(_){const host=document.getElementById('visu-content');host?.querySelector('#mvt-levees-j63')?.remove();host?.querySelector('#mvt-opening-analysis')?.remove();}};root.visuRender=function(){const r=old.apply(this,arguments);safeUpdate();return r;};root.MVTLeveesJ63Installed=true;
+   root.MVTLeveesJ63Prefetch=(fname,deals,rows)=>{
+    try{
+     if(document.hidden||navigator.connection?.saveData)return;
+     const competition=rows===donnes?editorCompetition:rows?.competition===true;
+     const ctx=sessionContext(fname,deals,rows,competition);if(!ctx)return;
+     const valid=()=>{
+      if(rows!==donnes&&rows!==donnesData)return false;
+      const live=sessionContext(fname,deals,rows,rows===donnes?editorCompetition:rows?.competition===true);
+      return !!live&&live.scope===ctx.scope&&live.sha===ctx.sha&&live.jsonSha===ctx.jsonSha&&live.referenceReport===ctx.referenceReport;
+     };
+     c.prefetch(ctx,valid);
+    }catch(_){}
+   };
+   root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>{c.clear();if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}chosen=null;profile=null;lead=null;last=null;controlsOpen=false;};
   const screen=document.getElementById('s-visu');if(screen)new MutationObserver(()=>{if(!screen.classList.contains('active'))c.update();}).observe(screen,{attributes:true,attributeFilter:['class']});
   root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key==='gh_token_scope'||e.key===null){root.MVTLeveesJ63ClearCache();safeUpdate();}});
  }
@@ -400,4 +453,20 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
  }
  const api={validate,choose,modes,openingAdvice,displayOpeningAdvice,formatOpeningContract};if(node)module.exports=api;else root.MVTJ62=api;
 })(globalThis);
-globalThis.MVTLeveesJ41.install();
+globalThis.MVTLeveesJ41.install();   function sessionContext(fname,deals,rows,competition){try{
+    const scope=difficultyScope(),gh=getGhContext();
+    if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||fname!==root._donnesFichier||!isSessionFile(fname)||!Array.isArray(deals)||!deals.length)return null;
+    const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
+    if(!meta||meta.token!==getToken()||_visuCache[key]!==deals||! /^[a-f0-9]{40}$/.test(meta.sha)||known&&known!==meta.sha)return null;
+    const referenceReport=competition&&restrictedSessionFile(fname);
+    const jsonSha=referenceReport?sessionExpectedSha(fname):null,jsonKnown=referenceReport?currentSessionVersion(fname):null;
+    if(referenceReport&&(! /^[a-f0-9]{40}$/.test(jsonSha||'')||jsonKnown&&jsonKnown!==jsonSha))return null;
+    return {scope,sha:meta.sha,jsonSha,rows,referenceReport,deals};
+   }catch(_){return null;}}
+   function snapshot(){try{
+    if(!document.getElementById('s-visu')?.classList.contains('active'))return null;
+    const rows=visuSessionRows,competition=rows===donnes?editorCompetition:rows?.competition===true;
+    const ctx=sessionContext(root._donnesFichier,visuDeals,rows,competition);
+    return ctx?{...ctx,deal:visuDeals[visuIdx]}:null;
+   }catch(_){return null;}}
+
