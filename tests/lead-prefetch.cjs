@@ -45,6 +45,34 @@ function fixture(){
  g.setView(ctxG);g.c.update();await tick();assert.equal(g.jobs.length,2);
  g.jobs[1].reject(Error('offline'));await tick();assert.equal(g.last().status,'unavailable');
  g.c.refresh();await tick();g.jobs[2].resolve('retried');await tick();assert.equal(g.last().status,'ready');
+ // Exercise the real browser bundle and installed hook, not just the extracted controller.
+ const vm=require('node:vm');
+ async function installedPrefetch({editor=false,competition=true,saveData=false,stale=false}={}){
+  const filename='donnes-nom-test.json',deals=[{Board:1}],rows={1:{ns:'4P'},competition},path='gh:donnes-nom-test.pbn',hits=[];
+  const sandbox=vm.createContext({
+   AbortController,setTimeout,clearTimeout,TextDecoder,navigator:{connection:{saveData}},
+   document:{hidden:false,getElementById:()=>null},addEventListener(){},visuRender(){},
+   fetch:async(url)=>{hits.push(url);return {ok:false};},
+   _donnesFichier:filename,donnes:editor?rows:{},donnesData:editor?{}:rows,editorCompetition:competition,
+   difficultyScope:()=> 'scope',getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
+   isSessionFile:()=>true,restrictedSessionFile:()=>true,getToken:()=> 'token',
+   currentSessionVersion:name=>stale&&name.endsWith('.pbn')?'c'.repeat(40):null,
+   sessionExpectedSha:()=> 'b'.repeat(40),pbnCacheMeta:new Map([[path,{token:'token',sha:'a'.repeat(40)}]]),_visuCache:{[path]:deals}
+  });
+  vm.runInContext(js,sandbox);
+  assert.equal(sandbox.MVTLeveesJ63Installed,true);
+  sandbox.MVTLeveesJ63Prefetch(filename,deals,rows);
+  await tick();
+  return hits;
+ }
+ const warmCompetition=await installedPrefetch();
+ assert.equal(warmCompetition.length,1,'real public hook starts a download without opening the viewer');
+ assert.ok(warmCompetition[0].includes('levees-j75/'+'a'.repeat(40)+'-'+'b'.repeat(40)+'.json'));
+ const warmEditor=await installedPrefetch({editor:true,competition:false});
+ assert.equal(warmEditor.length,1);
+ assert.ok(warmEditor[0].includes('levees-j62/'+'a'.repeat(40)+'.json'));
+ assert.deepEqual(await installedPrefetch({saveData:true}),[]);
+ assert.deepEqual(await installedPrefetch({stale:true}),[]);
  assert.ok(html.includes('window.MVTLeveesJ63Prefetch?.(fichier,deals,data)'));
  assert.ok(html.includes('window.MVTLeveesJ63Prefetch?.(g.fname,boardSource,donnes)'));
  assert.ok(js.includes('navigator.connection?.saveData'));

@@ -206,16 +206,22 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
   const old=root.visuRender;if(typeof old!=='function')return;
   const node=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
   const frenchSeat=s=>s==='W'?'O':s;
-  function snapshot(){try{
-   const scope=difficultyScope(),fname=root._donnesFichier,gh=getGhContext();if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||!isSessionFile(fname)||!document.getElementById('s-visu')?.classList.contains('active'))return null;
-   const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
-   if(!meta||meta.token!==getToken()||_visuCache[key]!==visuDeals||! /^[a-f0-9]{40}$/.test(meta.sha)||known&&known!==meta.sha)return null;
-   const rows=visuSessionRows,competition=rows===donnes?editorCompetition:rows?.competition===true;
-   const referenceReport=competition&&restrictedSessionFile(fname);
-   const jsonSha=referenceReport?sessionExpectedSha(fname):null,jsonKnown=referenceReport?currentSessionVersion(fname):null;
-   if(referenceReport&&(! /^[a-f0-9]{40}$/.test(jsonSha||'')||jsonKnown&&jsonKnown!==jsonSha))return null;
-   return {scope,sha:meta.sha,jsonSha,rows,referenceReport,deals:visuDeals,deal:visuDeals[visuIdx]};
-  }catch(_){return null;}}
+  function sessionContext(fname,deals,rows,competition){try{
+    const scope=difficultyScope(),gh=getGhContext();
+    if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||fname!==root._donnesFichier||!isSessionFile(fname)||!Array.isArray(deals)||!deals.length)return null;
+    const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
+    if(!meta||meta.token!==getToken()||_visuCache[key]!==deals||! /^[a-f0-9]{40}$/.test(meta.sha)||known&&known!==meta.sha)return null;
+    const referenceReport=competition&&restrictedSessionFile(fname);
+    const jsonSha=referenceReport?sessionExpectedSha(fname):null,jsonKnown=referenceReport?currentSessionVersion(fname):null;
+    if(referenceReport&&(! /^[a-f0-9]{40}$/.test(jsonSha||'')||jsonKnown&&jsonKnown!==jsonSha))return null;
+    return {scope,sha:meta.sha,jsonSha,rows,referenceReport,deals};
+   }catch(_){return null;}}
+   function snapshot(){try{
+    if(!document.getElementById('s-visu')?.classList.contains('active'))return null;
+    const rows=visuSessionRows,competition=rows===donnes?editorCompetition:rows?.competition===true;
+    const ctx=sessionContext(root._donnesFichier,visuDeals,rows,competition);
+    return ctx?{...ctx,deal:visuDeals[visuIdx]}:null;
+   }catch(_){return null;}}
   async function load(ctx,signal,stillCurrent){return readRaw(ctx,{fetcher:root.fetch.bind(root),context:getGhContext,token:getToken,stillCurrent,signal});}
   let chosen=null,profile=null,lead=null,mode='reference',last=null,controlsOpen=false,retryTimer=null;
   function foldPanel(id,title,key){
@@ -453,20 +459,4 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
  }
  const api={validate,choose,modes,openingAdvice,displayOpeningAdvice,formatOpeningContract};if(node)module.exports=api;else root.MVTJ62=api;
 })(globalThis);
-globalThis.MVTLeveesJ41.install();   function sessionContext(fname,deals,rows,competition){try{
-    const scope=difficultyScope(),gh=getGhContext();
-    if(gh.owner.toLowerCase()!=='capgui13'||gh.repo!=='MVT-Private'||!scope||!fname||fname!==root._donnesFichier||!isSessionFile(fname)||!Array.isArray(deals)||!deals.length)return null;
-    const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key),known=currentSessionVersion(path);
-    if(!meta||meta.token!==getToken()||_visuCache[key]!==deals||! /^[a-f0-9]{40}$/.test(meta.sha)||known&&known!==meta.sha)return null;
-    const referenceReport=competition&&restrictedSessionFile(fname);
-    const jsonSha=referenceReport?sessionExpectedSha(fname):null,jsonKnown=referenceReport?currentSessionVersion(fname):null;
-    if(referenceReport&&(! /^[a-f0-9]{40}$/.test(jsonSha||'')||jsonKnown&&jsonKnown!==jsonSha))return null;
-    return {scope,sha:meta.sha,jsonSha,rows,referenceReport,deals};
-   }catch(_){return null;}}
-   function snapshot(){try{
-    if(!document.getElementById('s-visu')?.classList.contains('active'))return null;
-    const rows=visuSessionRows,competition=rows===donnes?editorCompetition:rows?.competition===true;
-    const ctx=sessionContext(root._donnesFichier,visuDeals,rows,competition);
-    return ctx?{...ctx,deal:visuDeals[visuIdx]}:null;
-   }catch(_){return null;}}
-
+globalThis.MVTLeveesJ41.install();

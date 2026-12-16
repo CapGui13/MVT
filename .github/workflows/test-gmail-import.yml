@@ -26,6 +26,7 @@ jobs:
       - run: node tests/session-rename.cjs
       - run: node tests/difficulty-cache77.cjs
       - run: node tests/session-read-race78.cjs
+      - run: node tests/lead-prefetch.cjs
       - run: node tests/performance36.cjs
       - run: node tests/performance38.cjs
       - run: node tests/robustness39.cjs
