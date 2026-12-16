@@ -12,6 +12,7 @@ import unicodedata
 from convert_deals import read_boards, enrich, ResultsOnlyPBN
 
 WINDOW=10*60*1000
+DEFAULT_MIN_BOARDS=16
 HERE=Path(__file__).resolve().parent
 
 def read_json(path, default=None):
@@ -83,9 +84,25 @@ def choose_base(root,base):
             return candidate
         suffix+=1
 
-def publish(root,entry):
+class TooFewBoards(Exception):
+    def __init__(self, count, minimum):
+        self.count=count
+        self.minimum=minimum
+        super().__init__("Nombre de donnes inférieur au seuil d’import Gmail")
+
+def minimum_boards(config):
+    value=config.get("minBoards",DEFAULT_MIN_BOARDS)
+    if type(value) is not int or not 1<=value<=40:
+        raise ValueError("Seuil de donnes Gmail invalide")
+    return value
+
+def publish(root,entry,min_boards=DEFAULT_MIN_BOARDS):
     raw=base64.b64decode(entry["data"],validate=True)
     boards=read_boards(entry["name"],raw,allow_score_exports=True)
+    # Compter les distributions réelles, pas les résultats, le nom ni les tags.
+    # Filtrer avant le calcul DDS coûteux et avant toute publication.
+    if len(boards)<min_boards:
+        raise TooFewBoards(len(boards),min_boards)
     pbn=enrich(boards)
     result=subprocess.run(["node",str(HERE/"mvt-json.cjs")],
         input=json.dumps({"name":entry["name"],"pbn":pbn,"count":len(boards)}),
@@ -169,6 +186,7 @@ def process(root):
     if config.get("enabled") is not True:
         print("Import désactivé")
         return
+    min_boards=minimum_boards(config)
     activated=int(dt.datetime.fromisoformat(config["activatedAt"].replace("Z","+00:00")).timestamp()*1000)
     state_path=root/"gmail-import/state.json"
     state=read_json(state_path,{"entries":{}})
@@ -191,7 +209,11 @@ def process(root):
         if existing is None:
             for e in group:
                 try:
-                    base,count,date=publish(root,e)
+                    base,count,date=publish(root,e,min_boards)
+                except TooFewBoards as err:
+                    records[e["key"]]={"status":"filtered","reason":"too-few-boards","boardCount":err.count,"minimumBoards":err.minimum,"name":e["name"],"received":e["received"]}
+                    filtered+=1
+                    continue
                 except ResultsOnlyPBN:
                     records[e["key"]]={"status":"filtered","reason":"results-only-pbn","name":e["name"],"received":e["received"]}
                     filtered+=1

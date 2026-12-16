@@ -1,7 +1,8 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
 from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich,ResultsOnlyPBN
-from process_inbox import group_entries,process,has_session_date,failure_detail
+from process_inbox import group_entries,process,has_session_date,failure_detail,minimum_boards
+from unittest.mock import patch
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
 PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
 def dup():
@@ -27,7 +28,7 @@ class Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp)
             inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
-            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1}))
             files=[{"name":"DLMTEST.DLM","data":base64.b64encode(raw).decode()},{"name":"DLMTEST.pbn","data":base64.b64encode(enrich(boards).encode()).decode()}]
             (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":files}))
             process(root)
@@ -46,7 +47,7 @@ class Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp)
             inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
-            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1}))
             (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":"TEST40.dup","data":base64.b64encode(dup()*40).decode()}]}))
             process(root)
             data=json.loads((root/"donnes-nom-TEST40.json").read_text())
@@ -63,7 +64,7 @@ class Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp)
             inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
-            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1}))
             first=1767225600000
             for key,received in [("a",first),("b",first+1000)]:
                 (inbox/(key+".json")).write_text(json.dumps({"received":received,"files":[{"name":"FAIL.dup","data":base64.b64encode(b"invalid").decode()}]}))
@@ -83,7 +84,7 @@ class Test(unittest.TestCase):
             root=pathlib.Path(tmp)
             inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
             config=inbox.parent/"config.json"
-            settings={"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","compsOnly":True}
+            settings={"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1,"compsOnly":True}
             config.write_text(json.dumps(settings))
             content=base64.b64encode(dup()).decode()
             files=[{"name":"RDF20261209#1.dup","filtered":True},
@@ -117,7 +118,7 @@ class Test(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp)
             inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
-            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1}))
             files=[("EMPTY.pbn",empty),("MIXED.pbn",PBN+empty),("SAME.pbn",empty),("SAME.dup",dup()),("BAD.pbn",empty),("BAD.dup",b"bad"),("INVALID.pbn",empty.replace(b'[Deal ""]',b'[Deal "N:invalid"]'))]
             (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":name,"data":base64.b64encode(raw).decode()} for name,raw in files]}))
             process(root)
@@ -134,6 +135,46 @@ class Test(unittest.TestCase):
             self.assertEqual(len(list(root.glob("*.pbn"))),2)
             process(root)
             self.assertEqual(json.loads(state_path.read_text())["entries"],state)
+    def test_minimum_gmail_boards(self):
+        def pbn_n(n):
+            return b"".join(PBN.replace(b'[Board "1"]',f'[Board "{i}"]'.encode())+b"\n" for i in range(1,n+1))
+        def dlm_n(n):
+            # Real DLM fixture: change the board number and its XOR checksum.
+            chars="kigmklemgefppblonmfdgiimeb"
+            checksum=15^1
+            header=f"[Document]\nFrom board=1\nTo board={n}\nCrypto key=0\n"
+            return (header+"".join(f"Duplicates {i:02}=0\nBoard {i:02}={chars}{checksum^i:03}\n" for i in range(1,n+1))).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            config={"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","compsOnly":False,"minBoards":16}
+            (inbox.parent/"config.json").write_text(json.dumps(config))
+            # The first short version of a file cannot cause a valid alternate attachment to be discarded.
+            score_only=b'[Board "16"]\n[Deal ""]\n[ScoreTable "PairId_NS;PairId_EW;Score_NS"]\n1 2 420\n'
+            files=[("RDF20261209#1.dup",dup()*16),("FCS16.pbn",pbn_n(16)),
+                   ("SHORT15.dup",dup()*15),("SHORTPBN.pbn",pbn_n(15)+score_only),
+                   ("SHORTDLM.dlm",dlm_n(15)),("DLM16.dlm",dlm_n(16)),
+                   ("SAME.dup",dup()*15),("SAME.pbn",pbn_n(16)),
+                   ("ONE.dup",dup()),("BAD.dup",b"bad")]
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":name,"data":base64.b64encode(raw).decode()} for name,raw in files]}))
+            with patch("process_inbox.enrich",wraps=enrich) as calculated:
+                process(root)
+                self.assertEqual(calculated.call_count,4,"Only eligible real distributions reach DDS")
+            records=json.loads((inbox.parent/"state.json").read_text())["entries"]
+            self.assertEqual([records[f"a:{i}"]["status"] for i in range(len(files))],
+                             ["published","published","filtered","filtered","filtered","published","filtered","published","filtered","failed"])
+            for i,count in ((2,15),(3,15),(4,15),(6,15),(8,1)):
+                row=records[f"a:{i}"]
+                self.assertEqual((row["reason"],row["boardCount"],row["minimumBoards"]),("too-few-boards",count,16))
+                self.assertNotIn("notification",row)
+            self.assertEqual(len(list(root.glob("donnes*.pbn"))),4)
+            self.assertEqual(records["a:0"]["notification"]["count"],16)
+            self.assertEqual(records["a:1"]["notification"]["count"],16)
+            process(root)
+            self.assertEqual(len(list(root.glob("donnes*.pbn"))),4)
+        self.assertEqual(minimum_boards({}),16)
+        for bad in (0,-1,41,True,"16",16.5,None):
+            with self.assertRaises(ValueError):minimum_boards({"minBoards":bad})
     def test_window(self):
         entries=[dict(name=n,key=str(i),received=t) for i,(n,t) in enumerate([
             ("FCSMP2S1.DUP",0),("fcsmp2s1.pbn",9*60000),("FCSMP2S1.dup",11*60000),("FCSMP2S2.dup",9*60000)])]
@@ -146,14 +187,14 @@ class Test(unittest.TestCase):
             root=pathlib.Path(tmp)
             inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
             config=inbox.parent/"config.json"
-            config.write_text(json.dumps({"enabled":False,"activatedAt":"2026-01-01T00:00:00Z"}))
+            config.write_text(json.dumps({"enabled":False,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1}))
             first=1767225600000
             for key,received,name,data in [
                 ("a",first,"FCSMP2S1.dup",b"bad"),("b",first+1000,"FCSMP2S1.pbn",PBN),
                 ("c",first+600000,"FCSMP2S1.dup",dup()),("d",first+600001,"FCSMP2S1.pbn",PBN)]:
                 (inbox/(key+".json")).write_text(json.dumps({"received":received,"files":[{"name":name,"data":base64.b64encode(data).decode()}]}))
             process(root);self.assertEqual(list(root.glob("*.pbn")),[])
-            config.write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z"}))
+            config.write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":1}))
             process(root)
             self.assertEqual(len(list(root.glob("*.pbn"))),2)
             self.assertTrue((root/"donnes-nom-FCSMP2S1.json").exists())
