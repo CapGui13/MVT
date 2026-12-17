@@ -1,6 +1,6 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
-from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich,ResultsOnlyPBN
+from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich,ResultsOnlyPBN,DupBoardCountMismatch
 from process_inbox import group_entries,process,has_session_date,failure_detail,minimum_boards
 from unittest.mock import patch
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
@@ -11,6 +11,27 @@ class Test(unittest.TestCase):
     def test_safe_failure_detail(self):
         self.assertEqual(failure_detail(ValueError("Checksum de donne DLM invalide")),"Checksum de donne DLM invalide")
         self.assertNotIn("SECRET",failure_detail(ValueError("SECRET")))
+    def test_incomplete_dup_range(self):
+        # A complete record can be missing without breaking the 156-byte alignment.
+        record=dup()[:146]+b"YN1  1 22 "
+        raw=record*21
+        with self.assertRaises(DupBoardCountMismatch) as cm:
+            read_dup(raw)
+        self.assertEqual(failure_detail(cm.exception),
+                         "Nombre de donnes DUP incohérent : 21 présentes, 22 annoncées (n° 1 à 22)")
+        self.assertEqual([b.number for b in read_dup(record*22)],list(range(1,23)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":16}))
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":"INCOMPLETE.dup","data":base64.b64encode(raw).decode()}]}))
+            with patch("process_inbox.enrich") as solver:
+                process(root)
+                solver.assert_not_called()
+            state=json.loads((inbox.parent/"state.json").read_text())["entries"]["a:0"]
+            self.assertEqual(state["status"],"failed")
+            self.assertEqual(state["errorDetail"],failure_detail(cm.exception))
+            self.assertFalse(list(root.glob("donnes*")))
     def test_formats(self):
         self.assertEqual(read_pbn(PBN),read_dup(dup()))
         with self.assertRaises(ValueError):read_dup(dup()[:-1])

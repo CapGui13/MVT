@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from convert_deals import read_boards, enrich, ResultsOnlyPBN
+from convert_deals import read_boards, enrich, ResultsOnlyPBN, DupBoardCountMismatch
 
 WINDOW=10*60*1000
 DEFAULT_MIN_BOARDS=16
@@ -179,6 +179,8 @@ SAFE_ERRORS={
     "Numéros de donnes divergents",
 }
 def failure_detail(err):
+    if isinstance(err,DupBoardCountMismatch):
+        return str(err)
     if isinstance(err,ValueError) and str(err) in SAFE_ERRORS:
         return str(err)
     return {

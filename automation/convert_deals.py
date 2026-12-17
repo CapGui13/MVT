@@ -100,6 +100,15 @@ def read_pbn(raw, *, allow_score_exports=False):
 def card_hand(codes):
     return ".".join("".join(RANKS[i%13] for i in sorted(codes) if i//13==suit) for suit in range(4))
 
+class DupBoardCountMismatch(ValueError):
+    """The DUP range is explicit but the number of records differs."""
+    def __init__(self, actual, first, last):
+        self.actual, self.first, self.last = actual, first, last
+        super().__init__(
+            f"Nombre de donnes DUP incohérent : {actual} présentes, "
+            f"{last-first+1} annoncées (n° {first} à {last})"
+        )
+
 def read_dup(raw):
     # Dealer4, appendice A4 : enregistrements de 156 octets, BRI(78) + DGE(68) + contrôle(10).
     if not raw or len(raw)%156:
@@ -118,7 +127,7 @@ def read_dup(raw):
         raise ValueError("Numérotation DUP contradictoire")
     start=next(iter(starts),1)
     if ends and next(iter(ends))!=start+len(records)-1:
-        raise ValueError("Nombre de donnes DUP incohérent")
+        raise DupBoardCountMismatch(len(records), start, next(iter(ends)))
     out=[]
     for idx,record in enumerate(records):
         bri=record[:78]
