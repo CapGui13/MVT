@@ -2,6 +2,7 @@
 """Traite la file privée. Les modifications sont publiées ensemble par le workflow Git."""
 import argparse
 import base64
+import hashlib
 import datetime as dt
 import json
 from pathlib import Path
@@ -190,7 +191,41 @@ def failure_detail(err):
         "JSONDecodeError":"Données JSON invalides",
     }.get(type(err).__name__,"Erreur du moteur : "+type(err).__name__)
 
-def process(root):
+# Input validation errors are deterministic for an immutable inbox attachment.
+# Engine, IO and publication failures remain retryable. Explicit retry permits
+# reprocessing after a parser correction; the original message stays in the ledger.
+PERMANENT_INPUT_ERRORS = SAFE_ERRORS - {
+    "PAR DDS absent", "Scores PAR incohérents", "Table DDS invalide",
+    "Nom de publication invalide", "Nom de publication trop long",
+    "Numéros de donnes divergents",
+}
+
+def permanent_failure(record):
+    return record.get("status") == "failed" and (
+        record.get("error") == "DupBoardCountMismatch" or
+        record.get("errorDetail") in PERMANENT_INPUT_ERRORS
+    )
+
+def retry_token(root):
+    path=root/"gmail-import/retry.json"
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+def retry_requested(root,state,force=False):
+    token=retry_token(root)
+    return force or (token is not None and token!=state.get("retryToken"))
+
+def pending_keys(root, force=False):
+    config=read_json(root/"gmail-import/config.json",{})
+    if config.get("enabled") is not True:
+        return []
+    activated=int(dt.datetime.fromisoformat(config["activatedAt"].replace("Z","+00:00")).timestamp()*1000)
+    state=read_json(root/"gmail-import/state.json",{"entries":{}})
+    force=retry_requested(root,state,force)
+    return [e["key"] for e in collect(root,activated)
+            if state["entries"].get(e["key"],{}).get("status") not in ("published","duplicate","filtered")
+            and (force or not permanent_failure(state["entries"].get(e["key"],{})))]
+
+def process(root, force=False):
     config=read_json(root/"gmail-import/config.json",{})
     if config.get("enabled") is not True:
         print("Import désactivé")
@@ -200,6 +235,10 @@ def process(root):
     state_path=root/"gmail-import/state.json"
     state=read_json(state_path,{"entries":{}})
     records=state["entries"]
+    force=retry_requested(root,state,force)
+    token=retry_token(root)
+    if token is not None:
+        state["retryToken"]=token
     entries=collect(root,activated)
     published=duplicates=failures=filtered=0
     eligible=[]
@@ -217,6 +256,8 @@ def process(root):
         existing=next((e for e in group if records.get(e["key"],{}).get("status")=="published"),None)
         if existing is None:
             for e in group:
+                if not force and permanent_failure(records.get(e["key"],{})):
+                    continue
                 try:
                     base,count,date=publish(root,e,min_boards)
                 except TooFewBoards as err:
@@ -258,5 +299,11 @@ def process(root):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("root",type=Path)
+    parser.add_argument("--probe",action="store_true")
+    parser.add_argument("--retry-invalid",action="store_true")
     args=parser.parse_args()
-    process(args.root.resolve())
+    if args.probe:
+        print(json.dumps(pending_keys(args.root.resolve(),args.retry_invalid)))
+    else:
+        process(args.root.resolve(),args.retry_invalid)
+

@@ -1,7 +1,7 @@
 import base64, json, pathlib, tempfile, unittest, sys
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"automation"))
 from convert_deals import read_dup,read_pbn,read_dlm,valid_deal,enrich,ResultsOnlyPBN,DupBoardCountMismatch
-from process_inbox import group_entries,process,has_session_date,failure_detail,minimum_boards
+from process_inbox import group_entries,process,has_session_date,failure_detail,minimum_boards,pending_keys
 from unittest.mock import patch
 DEAL="N:AKQJT98765432... .AKQJT98765432.. ..AKQJT98765432. ...AKQJT98765432"
 PBN=('[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "'+DEAL+'"]\n').encode()
@@ -32,6 +32,26 @@ class Test(unittest.TestCase):
             self.assertEqual(state["status"],"failed")
             self.assertEqual(state["errorDetail"],failure_detail(cm.exception))
             self.assertFalse(list(root.glob("donnes*")))
+    def test_permanent_failure_retry_policy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            inbox=root/"gmail-import/inbox";inbox.mkdir(parents=True)
+            (inbox.parent/"config.json").write_text(json.dumps({"enabled":True,"activatedAt":"2026-01-01T00:00:00Z","minBoards":16}))
+            (inbox/"a.json").write_text(json.dumps({"received":1767225600000,"files":[{"name":"INCOMPLETE.dup","data":base64.b64encode(dup()[:146]+b"YN1  1 22 ").decode()}]}))
+            self.assertEqual(pending_keys(root),["a:0"])
+            process(root)
+            self.assertEqual(pending_keys(root),[])
+            with patch("process_inbox.publish",side_effect=AssertionError("permanent failure retried")) as publish:
+                process(root)
+                publish.assert_not_called()
+            self.assertEqual(pending_keys(root,True),["a:0"])
+            (inbox.parent/"retry.json").write_text('{"nonce":"new"}')
+            self.assertEqual(pending_keys(root),["a:0"])
+            process(root)
+            self.assertEqual(pending_keys(root),[])
+            # A different new attachment is eligible immediately.
+            (inbox/"b.json").write_text(json.dumps({"received":1767225601000,"files":[{"name":"NEW.dup","data":base64.b64encode(dup()*16).decode()}]}))
+            self.assertEqual(pending_keys(root),["b:0"])
     def test_formats(self):
         self.assertEqual(read_pbn(PBN),read_dup(dup()))
         with self.assertRaises(ValueError):read_dup(dup()[:-1])
@@ -244,3 +264,4 @@ class Test(unittest.TestCase):
             self.assertNotIn("notification",state["a:0"])
             process(root);self.assertEqual(len(list(root.glob("*.pbn"))),2)
 if __name__=="__main__":unittest.main()
+
