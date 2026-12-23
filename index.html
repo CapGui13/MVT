@@ -4660,37 +4660,10 @@ function setManualImportProgress(message){
   if(el){el.textContent=message;el.hidden=!message;}
 }
 function hasCompletePbnAnalysis(text){
-  // Conserver les PBN déjà calculés, octet pour octet, comme auparavant.
-  // Une donne sans PAR ou sans table complète doit passer par le DDS commun.
-  const blocks=[...text.matchAll(/\[Board\s+"(\d+)"\]([\s\S]*?)(?=\[Board\s+"|$)/gi)];
-  if(!blocks.length || new Set(blocks.map(m=>Number(m[1]))).size!==blocks.length)return false;
-  return blocks.every(m=>{
-    if(Number(m[1])<1||Number(m[1])>MAX_SESSION_BOARDS)return false;
-    const block=m[2];
-    const deal=block.match(/\[Deal\s+"([NESW]):\s*([^"]+)"\]/);
-    if(!deal||!/\[ParContract\s+"[^"]+"\]/.test(block))return false;
-    const hands=deal[2].trim().split(/\s+/);
-    const cards=new Set();
-    if(hands.length!==4)return false;
-    for(const hand of hands){
-      const suits=hand.split('.').map(x=>x==='-'?'':x);
-      if(suits.length!==4||suits.join('').length!==13)return false;
-      for(let suit=0;suit<4;suit++)for(const rank of suits[suit]){
-        const card=suit+rank;
-        if(!'AKQJT98765432'.includes(rank)||cards.has(card))return false;
-        cards.add(card);
-      }
-    }
-    if(cards.size!==52)return false;
-    const table=block.match(/\[OptimumResultTable[^\]]*\]\s*([\s\S]*?)(?=\[|$)/i);
-    if(!table)return false;
-    const rows=new Set();
-    for(const line of table[1].trim().split(/\r?\n/)){
-      const row=line.trim().match(/^([NESW])\s+(NT|S|H|D|C)\s+(\d{1,2})$/i);
-      if(row&&Number(row[3])<=13)rows.add(row[1].toUpperCase()+':'+row[2].toUpperCase());
-    }
-    return rows.size===20;
-  });
+  // Même lecture stricte que le parseur d'import : un PBN incomplet ou
+  // contradictoire repasse par le DDS, jamais par un affichage silencieusement faux.
+  try { return readAnalyzedPbn(text,MAX_SESSION_BOARDS).length>0; }
+  catch (_) { return false; }
 }
 // Estimation empirique : préparation GitHub + durée du calcul selon le lot.
 function manualImportBoardEstimate(name,bytes){
@@ -5042,14 +5015,88 @@ function computeParDisplay(tricks, hands, side) {
 }
 
 function parseDeal(dealStr) {
-  const [firstDir,rest]=dealStr.split(':');
-  const dirs=['N','E','S','W'], start=dirs.indexOf(firstDir);
-  const handStrs=rest.trim().split(' '), hands={};
+  const match=/^([NESW]):\s*(.+)$/i.exec(String(dealStr).trim());
+  const dirs=['N','E','S','W'], hands={}, cards=new Set();
+  const handStrs=match?match[2].trim().toUpperCase().split(/\s+/):[];
+  if(handStrs.length!==4)throw Error('PBN invalide : quatre mains attendues.');
+  const start=dirs.indexOf(match[1].toUpperCase());
   handStrs.forEach((hs,i)=>{
-    const d=dirs[(start+i)%4], [s,h,di,c]=hs.split('.');
-    hands[d]={S:s||'',H:h||'',D:di||'',C:c||''};
+    const suits=hs.split('.').map(x=>x==='-'?'':x);
+    if(suits.length!==4||suits.join('').length!==13)throw Error('PBN invalide : treize cartes par main attendues.');
+    suits.forEach((ranks,suit)=>{
+      for(const rank of ranks){
+        const card=suit+rank;
+        if(!'AKQJT98765432'.includes(rank)||cards.has(card))throw Error('PBN invalide : carte incorrecte ou dupliquée.');
+        cards.add(card);
+      }
+    });
+    const [S,H,D,C]=suits;
+    hands[dirs[(start+i)%4]]={S,H,D,C};
   });
   return hands;
+}
+
+// Cette fonction est aussi utilisée par automation/mvt-json.cjs, qui extrait
+// le parseur. Ne pas dépendre du DOM ni des paramètres d'une séance ouverte.
+function readAnalyzedPbn(text,maxBoards=40){
+  // Supprimer les commentaires hors chaînes avant de lire les tags et la table.
+  let cleaned='',inComment=false,quoted=false;
+  for(const raw of String(text).replace(/\r\n?/g,'\n').split('\n')){
+    if(!inComment&&/^[%;]/.test(raw.trim()))continue;
+    for(let i=0;i<raw.length;i++){
+      const c=raw[i];
+      if(inComment){if(c==='}')inComment=false;continue;}
+      if(c==='"'&&(i===0||raw[i-1]!=='\\'))quoted=!quoted;
+      if(c==='{'&&!quoted){inComment=true;continue;}
+      cleaned+=c;
+    }
+    cleaned+='\n';
+  }
+  if(inComment)throw Error('PBN invalide : commentaire non fermé.');
+  const blocks=[...cleaned.matchAll(/\[Board\s+"([^"]+)"\s*\]([\s\S]*?)(?=\[Board\s+"|$)/gi)];
+  if(!blocks.length)throw Error('Aucune donne trouvée dans ce fichier');
+  const ids=new Set();
+  return blocks.map(m=>{
+    const num=Number(m[1]),block=m[2];
+    if(!/^\d+$/.test(m[1])||num<1||num>maxBoards||ids.has(num))throw Error('Numéro de donne PBN invalide ou dupliqué.');
+    ids.add(num);
+    const singleTag=tag=>{
+      const tags=[...block.matchAll(new RegExp('\\['+tag+'\\s+"([^"]*)"\\s*\\]','gi'))];
+      if(tags.length!==1||!tags[0][1].trim())throw Error('Tag PBN manquant ou répété : '+tag);
+      return tags[0][1].trim();
+    };
+    const hands=parseDeal(singleTag('Deal'));
+    const raw=singleTag('ParContract').toUpperCase();
+    const parRaw=/^(?:PASS(?:ED OUT)?|0)$/.test(raw)?'PASS':raw.split(';').map(part=>{
+      const p=part.trim().match(/^(NS|EW|N|E|S|W)\s+([1-7])(NT|N|S|H|D|C)(XX|X)?(=|[+-]\d+)?$/);
+      if(!p||Number(p[2])+6+(p[5]&&p[5]!=='='?Number(p[5]):0)>13||Number(p[2])+6+(p[5]&&p[5]!=='='?Number(p[5]):0)<0)throw Error('Contrat PAR invalide.');
+      return p.slice(1).filter(Boolean).map((part,i)=>i===0?part+' ':part).join('');
+    }).join(';');
+    const tables=[...block.matchAll(/\[OptimumResultTable[^\]]*\]\s*([\s\S]*?)(?=\[|$)/gi)];
+    if(tables.length!==1)throw Error('Table DDS manquante ou répétée.');
+    const values=new Map();
+    for(const line of tables[0][1].trim().split('\n')){
+      if(!line.trim())continue;
+      const row=line.trim().match(/^([NESW])\s+(NT|N|S|H|D|C)\s+(\d{1,2})$/i);
+      if(!row||Number(row[3])>13)throw Error('Ligne DDS invalide.');
+      const denom=row[2].toUpperCase()==='N'?'NT':row[2].toUpperCase(),key=row[1].toUpperCase()+':'+denom,n=Number(row[3]);
+      if(values.has(key)&&values.get(key)!==n)throw Error('Table DDS contradictoire.');
+      values.set(key,n);
+    }
+    if(values.size!==20)throw Error('Table DDS incomplète.');
+    const nsTricks={},ewTricks={};
+    for(const [key,n] of values){
+      const [seat,denom]=key.split(':'),tricks='NS'.includes(seat)?nsTricks:ewTricks;
+      tricks[denom]=Math.max(tricks[denom]||0,n);
+    }
+    // Un PAR non vide doit identifier un contrat que le tableau confirme.
+    for(const part of parRaw==='PASS'?[]:parRaw.split(';')){
+      const p=part.match(/^(NS|EW|N|E|S|W)\s+([1-7])(NT|N|S|H|D|C)(XX|X)?(=|[+-]\d+)?$/);
+      const denom=p[3]==='N'?'NT':p[3],delta=p[5]&&p[5]!=='='?Number(p[5]):0,target=Number(p[2])+6+delta;
+      if(![...p[1]].some(seat=>delta<0?values.get(seat+':'+denom)===target:values.get(seat+':'+denom)>=target))throw Error('Contrat PAR incompatible avec la table DDS.');
+    }
+    return {num,hands,nsTricks,ewTricks,parRaw};
+  });
 }
 
 // ─── Détection automatique de singletons/doublons notables et d'honneurs manquants localisables ──
@@ -5720,26 +5767,7 @@ function refineHandNotes(hands, contracts, legacy, side) {
 
 function parsePBN(text) {
   const result={};
-  const boardRegex=/\[Board\s+"(\d+)"\]([\s\S]*?)(?=\[Board\s+"|$)/g;
-  let m;
-  while((m=boardRegex.exec(text))!==null){
-    const num=parseInt(m[1]), block=m[2];
-    const tableMatch=block.match(/\[OptimumResultTable[^\]]*\]\s*([\s\S]*?)(?=\[|$)/);
-    const nsTricks={}, ewTricks={};
-    if(tableMatch){
-      for(const line of tableMatch[1].trim().split('\n')){
-        const p=line.trim().split(/\s+/);
-        if(p.length<3)continue;
-        const[decl,denom,tricks]=[p[0],p[1],parseInt(p[2])];
-        if('NS'.includes(decl)&&decl.length===1) nsTricks[denom]=Math.max(nsTricks[denom]||0,tricks);
-        if('EW'.includes(decl)&&decl.length===1) ewTricks[denom]=Math.max(ewTricks[denom]||0,tricks);
-      }
-    }
-    const dealMatch=block.match(/\[Deal\s+"([^"]+)"\]/);
-    if(!dealMatch)continue;
-    const hands=parseDeal(dealMatch[1]);
-    const parMatch=block.match(/\[ParContract\s+"([^"]+)"\]/);
-    const parRaw=parMatch?parMatch[1].trim():'';
+  for(const {num,hands,nsTricks,ewTricks,parRaw} of readAnalyzedPbn(text)){
     const parParts=parRaw.split(';').map(p=>p.trim()).filter(Boolean);
     const nsParts=parParts.filter(p=>/^(NS|N|S)\s/.test(p));
     const ewParts=parParts.filter(p=>/^(EW|E|W)\s/.test(p));
@@ -7442,7 +7470,7 @@ function visuParseDeal(str) {
   if(si < 0) return null;
   const dirs = [0,1,2,3].map(i => VISU_CW[(si+i)%4]);
   const res = {};
-  m[2].trim().split(/\s+/).forEach((h,i) => {
+  m[2].trim().toUpperCase().split(/\s+/).forEach((h,i) => {
     if(i > 3) return;
     const p = h.split('.');
     while(p.length < 4) p.push('');

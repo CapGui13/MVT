@@ -632,3 +632,37 @@ console.log('iOS opening scroll reset and actual padding diagnostic present.');
  assert.equal(format('♣').match(/mvt-note-suit-t/g).length,1);
  console.log('Free-text suit formatting: isolated letters, opening bids, XT, escaping and preserved words passed.');
 }
+
+
+// Import manual : la validation rapide et le parseur doivent partager la
+// même interprétation. Donne fictive fixe, table calculée par endplay 0.5.12.
+{
+ const start=html.indexOf('function hasCompletePbnAnalysis('), end=html.indexOf('// Estimation empirique',start);
+ const ps=html.indexOf('function normalizeContract('), pe=html.indexOf('// ─── GitHub ─',ps);
+ const check=new Function('const MAX_SESSION_BOARDS=40;'+html.slice(start,end)+html.slice(ps,pe)+'\nreturn {hasCompletePbnAnalysis,parsePBN};')();
+ const hands=['J86.KJT.762.QJ54','T52.A65.JT983.AT','AQ943.8742.K.982','K7.Q93.AQ54.K763'];
+ const rows=['N NT 3','N S 7','N H 5','N D 2','N C 4','E NT 9','E S 6','E H 7','E D 10','E C 8','S NT 3','S S 7','S H 5','S D 2','S C 3','W NT 9','W S 6','W H 7','W D 10','W C 9'].join('\n');
+ const make=(deal,r=rows,boardTag='Board',tableTag='OptimumResultTable',par='EW 3N=')=>'['+boardTag+' "1"]\n[Deal "'+deal+'"]\n[ParContract "'+par+'"]\n['+tableTag+' "Declarer;Denomination;Result"]\n'+r;
+ const canonical=make('N:'+hands.join(' '));
+ assert.equal(check.hasCompletePbnAnalysis(canonical),true);
+ const expected=check.parsePBN(canonical);
+ assert.equal(expected.count,1);
+ assert.equal(expected.data[1].eo,'3SA');
+ assert.equal(expected.data[1].ns,'');
+ const variants=[
+    make('N:'+hands.join('\t')), make('N:'+hands.join('  ')),
+    make('N:'+hands.join(' '),rows.toLowerCase()),make('N:'+hands.join(' '),rows+'\nN NT 3'),
+    make('N:'+hands.join(' '),rows,'board'),make('N:'+hands.join(' '),rows,'Board','optimumresulttable'),
+    make('E:'+hands.slice(1).concat(hands.slice(0,1)).join(' ')),make('N:'+hands.join(' '),rows.replaceAll(' NT ',' N ')),
+    make('N:'+hands.join(' '),rows.replace('N NT 3','N NT 3\n\n{Commentaire : [Board "99"]}\n')),
+    make('N:'+hands.join(' '),rows,'Board','OptimumResultTable','ew   3n='),
+ ];
+ for(const p of variants){assert.equal(check.hasCompletePbnAnalysis(p),true,p);assert.deepEqual(check.parsePBN(p),expected);}
+ const malformed=[
+    make('N:'+hands.join(' '),rows+'\nN NT 13'),make('N:'+hands.join(' '),rows,'Board','OptimumResultTable','not-a-contract'),
+    make('N:'+hands.join(' '),rows,'Board','OptimumResultTable','NS 7S='),canonical.replace('W C 9',''),
+    canonical+'\n'+canonical,canonical.replace('J86.KJT','J86.KKT'),canonical.replace('N NT 3','N NT 14'),
+ ];
+ for(const p of malformed){assert.equal(check.hasCompletePbnAnalysis(p),false);assert.throws(()=>check.parsePBN(p));}
+ console.log('PBN analysed: 10 equivalent formats, 7 malformed/contradictory inputs passed.');
+}
