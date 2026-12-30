@@ -73,7 +73,8 @@ function fixture(){
  assert.ok(warmEditor[0].includes('levees-j62/'+'a'.repeat(40)+'.json'));
  assert.deepEqual(await installedPrefetch({saveData:true}),[]);
  assert.deepEqual(await installedPrefetch({stale:true}),[]);
- assert.ok(html.includes('window.MVTLeveesJ63Prefetch?.(fichier,deals,data)'));
+ assert.ok(html.includes('prepareActiveGamePbn(true)'));
+ assert.ok(html.includes('window.MVTLeveesJ63Prefetch?.(fname,deals,entry.data)'));
  assert.ok(html.includes('window.MVTLeveesJ63Prefetch?.(g.fname,boardSource,donnes)'));
  assert.ok(js.includes('navigator.connection?.saveData'));
  console.log('Report prefetch: cold/warm opening, shared in-flight download, session/contract changes, logout, failures and retry passed.');
