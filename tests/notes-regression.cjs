@@ -112,6 +112,35 @@ for (let shift = 1; shift <= 3; shift++) {
   assert.equal(actual.noteEo, rotateText(source.noteEo, shift),
     'Rotated east-west notes: ' + shift);
 }
+// Le filtre s'applique à la génération complète, pas aux annotations manuelles.
+const noteApi = new Function(html.slice(start, end) + '\nreturn {detectHandFeatures,refineHandNotes,handFeatNaturalCashIsEnough};')();
+const finalNote = (h, side='NS', contracts='3SA') => {
+  const prior = noteApi.detectHandFeatures(h)[side==='NS'?'noteNs':'noteEo'];
+  return noteApi.refineHandNotes(h,contracts,prior,side);
+};
+for(const [suit,color] of [['S','P'],['H','C'],['D','K'],['C','T']]){
+  // 10 cartes : les deux honneurs suffisent, dans les deux sens.
+  let h=holding('KT32','J','A98764','Q5',suit);
+  assert.equal(finalNote(h), '');
+  assert.equal(finalNote(rotate(h, 1),'EW'), '');
+  assert.equal(noteApi.handFeatNaturalCashIsEnough(h,suit,['N','S']),true);
+  // 9 cartes : 2/2 naturel, 3/1 avec D-V longs peut demander un choix.
+  h=holding('KT32','J5','A9876','Q4',suit);
+  assert.equal(finalNote(h), '');
+  assert.equal(noteApi.handFeatNaturalCashIsEnough(h,suit,['N','S']),true);
+  h=holding('KT32','J','A987','Q65',suit);
+  assert.equal(noteApi.handFeatNaturalCashIsEnough(h,suit,['N','S']),false);
+  assert.equal(finalNote(h),"Partir de l'A"+color);
+  // 8 cartes avec D-V secs : cette chute est intéressante à signaler.
+  h=holding('64','QJ','AKT632','987',suit);
+  assert.ok(finalNote(h).includes('DV'+color.toLowerCase()+' secs'));
+  // Même si les trois maîtresses suffisent, la chicane d'atout reste utile.
+  h=holding('KQ32','','A98764','JT5',suit);
+  assert.equal(finalNote(h,'NS','4'+color),color+' 3/0');
+  // Un honneur singleton peut être écrasé par un mauvais départ.
+  h=holding('K','J5','AT987643','Q2',suit);
+  assert.equal(noteApi.handFeatNaturalCashIsEnough(h,suit,['N','S']),false);
+}
 console.log('MVT PAR notes: regression assertions passed.');
 
 // Test the actual editor row rendering for standard and extended sessions.
