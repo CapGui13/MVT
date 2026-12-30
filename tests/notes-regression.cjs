@@ -361,7 +361,7 @@ const chipStart=html.indexOf('async function saveListeDonneChip(');
 const chipEnd=html.indexOf('// Un chargement ne peut plus',chipStart);
 let chipToken='t',chipValid=true,uploadResolve,renderCount=0,notices=[];
 const chipWindow={_donnesFichier:'a.json'};
-const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return "fixture-sha";}function recordSessionRevision(){}'+html.slice(sessionStart,sessionEnd)+'\n'+html.slice(html.indexOf('function ffbListRestoreValue('),html.indexOf('function renderFfbListeDonnes('))+'\n'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
+const chipApi=new Function('window','getToken','hasValidGhToken','ghUpload','localStorage','document','renderListeDonnes','toast','let donnesData={1:{ns:"1SA",noteNs:"ancien"}};let chipSaveBusy=null;function sessionExpectedSha(){return "fixture-sha";}function recordSessionRevision(){}function rememberActiveGameSession(){}'+html.slice(sessionStart,sessionEnd)+'\n'+html.slice(html.indexOf('function ffbListRestoreValue('),html.indexOf('function renderFfbListeDonnes('))+'\n'+html.slice(chipStart,chipEnd)+'\nreturn {save:saveListeDonneChip,data:()=>donnesData,setData:x=>donnesData=x};')(chipWindow,()=>chipToken,()=>chipValid,()=>new Promise(r=>uploadResolve=r),{removeItem(){}},{getElementById:()=>({classList:{contains:()=>true}})},()=>renderCount++,(...args)=>notices.push(args));
 function chipEl(){const attrs=new Map();return {dataset:{orig:'ancien'},textContent:'nouveau',style:{},setAttribute:(k,v)=>attrs.set(k,v),removeAttribute:k=>attrs.delete(k),hasAttribute:k=>attrs.has(k),attrs};}
 (async()=>{
   let el=chipEl(),p=chipApi.save(1,'noteNs','nouveau',el);
@@ -434,7 +434,7 @@ console.log('MVT competition player: single seat filtering passed.');
 // A Howell needs only its pair number and two selected seats; no starting table.
 {
   const startSource=html.slice(html.indexOf('function start(){'),html.indexOf('function render(){',html.indexOf('function start(){')));
-  const startForTest=new Function('mode','donnesData','competitionHowellSeats','competitionSeat','sens','window','document','int','err','buildSim','saveState','goTo','render','validHowellSeats','seatsForSide','let cfg,sim,tourActuel;let relaisLigne="EO";'+startSource+'\nstart();return cfg;');
+  const startForTest=new Function('mode','donnesData','competitionHowellSeats','competitionSeat','sens','window','document','int','err','buildSim','saveState','goTo','render','validHowellSeats','seatsForSide','let cfg,sim,tourActuel,gameDataUnavailable=false;let relaisLigne="EO";const prepareActiveGamePbn=()=>{};'+startSource+'\nstart();return cfg;');
   for(const mode of ['classique','heredia']){
     const cfg=startForTest(mode,{competition:true},{NS:'S',EO:'O'},'', 'NS',{_nbPairesHowell:8},{getElementById(){return {};}},
       id=>{if(id==='f-table')throw Error('Howell must not read the starting table');return {'f-tables':4,'f-tours':7,'f-dpt':3,'f-paire-howell':2}[id];},
