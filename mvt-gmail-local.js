@@ -54,7 +54,7 @@ const admin=()=>hasAdminGhToken()&&getGhContext().repo==='MVT-Private';
 const feedback=t=>{const el=document.getElementById('gmail-local-feedback');if(el)el.textContent=t;};
 function reset(){generation++;owner=null;busy=false;const p=panel();if(p){p.hidden=true;p.querySelector('select').replaceChildren();p.querySelector('select').disabled=false;p.querySelector('button').disabled=false;feedback('');}}
 window.resetGmailLocal=reset;
-document.getElementById('gmail-diagnostic')?.addEventListener('close',reset);
+document.getElementById('gmail-diagnostic')?.addEventListener('close',event=>{if(!event.currentTarget.open)reset();});
 window.updateGmailLocal=function(config,rows){
  const p=panel();if(!p)return;
  if(!admin()||config?.enabled!==true){reset();return;}
