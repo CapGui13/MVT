@@ -54,6 +54,7 @@ const admin=()=>hasAdminGhToken()&&getGhContext().repo==='MVT-Private';
 const feedback=t=>{const el=document.getElementById('gmail-local-feedback');if(el)el.textContent=t;};
 function reset(){generation++;owner=null;busy=false;const p=panel();if(p){p.hidden=true;p.querySelector('select').replaceChildren();p.querySelector('select').disabled=false;p.querySelector('button').disabled=false;feedback('');}}
 window.resetGmailLocal=reset;
+window.gmailLocalBusy=()=>busy;
 document.getElementById('gmail-diagnostic')?.addEventListener('close',event=>{if(!event.currentTarget.open)reset();});
 window.updateGmailLocal=function(config,rows){
  const p=panel();if(!p)return;
@@ -70,12 +71,12 @@ window.updateGmailLocal=function(config,rows){
  }
 };
 window.runGmailLocal=async function(){
- if(busy||!admin()||getToken()!==owner)return;
+ if(busy||window.gmailBulkBusy?.()||!admin()||getToken()!==owner)return;
  const p=panel(),select=p.querySelector('select'),button=p.querySelector('button'),key=select.value;
  if(!key)return;
  const chosen=select.selectedOptions[0]?.textContent;
  if(!await mvtDialog('Importer depuis Gmail', 'Traiter et publier localement ce fichier ?\n'+chosen+'\nAucune séance existante ne sera remplacée. Les pièces strictement identiques du même groupe seront marquées traitées sans être republiées.',{ok:'Traiter'}))return;
- if(busy||!admin()||getToken()!==owner||select.value!==key)return;
+ if(busy||window.gmailBulkBusy?.()||!admin()||getToken()!==owner||select.value!==key)return;
  const generationNow=++generation,token=getToken();busy=true;button.disabled=true;select.disabled=true;
  const valid=()=>generation===generationNow&&admin()&&getToken()===token&&p.closest('dialog').open;
  const check=()=>{if(!valid())throw Error('Traitement annulé.');};

@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict'),B=require('../mvt-gmail-bulk.js'),H=require('../mvt-gmail-local.js');
+const now=Date.now(),config={enabled:true,activatedAt:new Date(now-100000).toISOString(),minBoards:16};
+const identity=n=>({base:'donnes-'+n.split('.')[0].replace(/^VOY|^RDF/,'').toLowerCase(),date:n.includes('2027')?'2027-01-04':''});
+const entry=(key,name,signature='same',count=16,received=now)=>({key,name,signature,count,received});
+const state={entries:{'a:0':{status:'published'},'b:0':{status:'filtered'},'c:0':{status:'duplicate'}}};
+const rows=[entry('a:0','VOY20270104.DUP'),entry('b:0','RDF20270104.PBN','different'),entry('c:0','RDF20270104.DLM'),entry('d:0','RDF20270104.DUP'),entry('e:0','VOY20270104.DUP'),entry('f:0','other.dup','same',10),entry('g:0','old.dup','same',16,now-200000),entry('h:0','other2.pbn','different',16)];
+let g=B.planGroups(rows,config,state,identity,H);assert.equal(g.length,3);assert.equal(g[0].pending.length,2);assert.equal(g[0].entries.length,4);assert(!g[0].error);assert.match(g[1].error,/seuil/);assert(!g[2].error);
+let conflict=B.planGroups([entry('a:0','VOY20270104.DUP'),entry('d:0','RDF20270104.DUP','different')],config,state,identity,H);assert.match(conflict[0].error,/différentes/);
+g=B.planGroups(rows,{...config,compsOnly:true},state,identity,H);assert.equal(g.length,2);assert(!g.some(x=>x.identity.date));
+assert.equal(B.planGroups(rows,{...config,enabled:false},state,identity,H).length,0);
+console.log('Groupes : terminaux, filtrés, anciennes dates, minimum, concurrence de noms, réglages vérifiés.');

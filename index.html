@@ -4858,7 +4858,7 @@ function hasCompletePbnAnalysis(text){
 }
 // Analyse manuelle locale : aucune requête GitHub ni envoi de la donne.
 // Les fichiers déjà analysés contournent ce chemin, comme auparavant.
-async function calculateManualPbn(name,bytes,stillCurrent){
+async function calculateManualPbn(name,bytes,stillCurrent,onProgress=null){
   if(!hasValidGhToken())throw new Error('Accès arbitre requis.');
   if(!bytes.length||bytes.length>512*1024)throw new Error('Fichier vide ou supérieur à 512 Ko.');
   if(typeof Worker!=='function'||typeof WebAssembly!=='object')throw new Error('Calcul DDS local non pris en charge par ce navigateur.');
@@ -4891,6 +4891,7 @@ async function calculateManualPbn(name,bytes,stillCurrent){
         }
         total=msg.total;done=msg.done;lastProgress=Date.now();
         setManualImportProgress('Calcul double mort et PAR — '+done+'/'+total+' donnes');
+        if(typeof onProgress==='function')onProgress(done,total);
         return;
       }
       if(msg.type==='result'){
@@ -6366,19 +6367,21 @@ function renderGmailDiagnostic(updateContent=true){
   retry.disabled=gmailRetryBusy||Date.now()-gmailRetryAt<60000;
 }
 function setGmailDiagnostic(snapshot){
+  const report=window.gmailBulkReport?.();
+  if(snapshot&&report&&!snapshot.bulkReport)snapshot={...snapshot,bulkReport:true,message:(snapshot.message||snapshot.label||'')+'\n\nDernier traitement local :\n'+report};
   gmailDiagnosticSnapshot=snapshot;
   const status=document.getElementById('gmail-import-status');
   status.textContent=snapshot?.label||'';
   status.style.whiteSpace=['En attente','En traitement','Vérification…'].includes(status.textContent)?'nowrap':'normal';
   status.style.color=snapshot?.color||'var(--text2)';
-  status.disabled=snapshot?.color!=='#f87171'&&!snapshot?.localEligible;
+  status.disabled=snapshot?.color!=='#f87171'&&!snapshot?.localEligible&&!snapshot?.bulkReport;
   status.style.cursor=status.disabled?'default':'pointer';
   status.style.textDecoration=status.disabled?'none':'underline dotted';
   status.title=status.disabled?'':'Afficher le diagnostic';
   renderGmailDiagnostic();
 }
 function openGmailDiagnostic(){
-  if(!hasAdminGhToken()||!gmailDiagnosticSnapshot||(gmailDiagnosticSnapshot.color!=='#f87171'&&!gmailDiagnosticSnapshot.localEligible))return;
+  if(!hasAdminGhToken()||!gmailDiagnosticSnapshot||(gmailDiagnosticSnapshot.color!=='#f87171'&&!gmailDiagnosticSnapshot.localEligible&&!gmailDiagnosticSnapshot.bulkReport))return;
   const dialog=document.getElementById('gmail-diagnostic');
   if(typeof dialog.showModal!=='function'){
     const snapshot=gmailDiagnosticSnapshot;
@@ -6439,6 +6442,7 @@ function pauseGmailMonitor(){
   clearInterval(gmailCountdownTimer);gmailCountdownTimer=null;
 }
 function stopGmailMonitor(){
+  window.cancelGmailCheck?.();window.cancelGmailBulk?.();
   pauseGmailMonitor();gmailMonitorEpoch++;
   gmailNextCheck=null;gmailCountdownEnabled=false;
   document.getElementById('gmail-import-times').textContent='';
@@ -6478,7 +6482,8 @@ document.addEventListener('visibilitychange',()=>{
   }
 });
 syncGmailMonitorScreen();
-let gmailCheckBusy=false,gmailCheckPending=null,gmailCheckReady=false,gmailCheckOwner=null,gmailCheckPollAt=0;
+let gmailCheckBusy=false,gmailCheckPending=null,gmailCheckReady=false,gmailCheckCanVerify=false,gmailCheckOwner=null,gmailCheckPollAt=0,gmailCheckGeneration=0;
+window.cancelGmailCheck=()=>{gmailCheckGeneration++;gmailCheckPending=null;gmailCheckBusy=false;gmailCheckReady=false;gmailCheckCanVerify=false;};
 function gmailCheckRefreshTick(now=Date.now()){
   if(!gmailCheckPending||!gmailMonitorActive()||gmailMonitorBusy||gmailSettingsBusy||now-gmailCheckPollAt<3000)return;
   gmailCheckPollAt=now;
@@ -6497,37 +6502,48 @@ function gmailCheckState(enabled,monitor,pending,now=Date.now()){
 function renderGmailCheck(enabled,monitor){
   const button=document.getElementById('gmail-import-check');
   const token=hasValidGhToken()?getToken():null;
-  if(gmailCheckOwner!==token){gmailCheckOwner=token;gmailCheckPending=null;gmailCheckBusy=false;}
+  if(gmailCheckOwner!==token){gmailCheckGeneration++;gmailCheckOwner=token;gmailCheckPending=null;gmailCheckBusy=false;}
   const state=gmailCheckState(enabled&&!!token,monitor,gmailCheckPending);
-  gmailCheckReady=state.ready;
-  if(state.completed||state.expired)gmailCheckPending=null;
-  button.hidden=!state.ready;
-  button.disabled=!state.ready||gmailCheckBusy||state.pending||gmailSettingsBusy||gmailDiagnosticSnapshot?.label==='En traitement';
-  button.textContent=gmailCheckBusy||state.pending?'Check…':'Check';
+  const local=enabled&&!!token&&hasAdminGhToken()&&getGhContext().repo==='MVT-Private'&&typeof window.runGmailBulk==='function';
+  gmailCheckCanVerify=state.ready;
+  gmailCheckReady=state.ready||local&&!!gmailDiagnosticSnapshot?.localEligible;
+  if(state.completed||state.expired){
+    gmailCheckPending=null;
+    // Only a manually requested Check reaches this branch. Monitor polling
+    // alone never authorizes a batch publication.
+    if(local&&gmailMonitorOnScreen())queueMicrotask(()=>runGmailBulk({token,verification:state.expired?'Vérification Gmail non confirmée ; file déjà reçue.':monitor?.status==='error'?'Vérification Gmail en erreur ; file déjà reçue.':''}));
+  }
+  button.hidden=!gmailCheckReady;
+  button.disabled=!gmailCheckReady||gmailCheckBusy||state.pending||gmailSettingsBusy||window.gmailBulkBusy?.()||window.gmailLocalBusy?.();
+  button.textContent=gmailCheckBusy||state.pending||window.gmailBulkBusy?.()?'Check…':'Check';
   button.style.opacity=button.disabled?'0.5':'1';
   button.style.cursor=button.disabled?'default':'pointer';
   if(state.ready&&(gmailCheckBusy||state.pending))showGmailCheckPending();
-  button.title=state.expired?'Aucune vérification confirmée : réessayer':state.pending?'Demande envoyée, vérification en attente':'Vérifier Gmail maintenant';
+  button.title=state.pending?'Demande envoyée, vérification en attente':local?'Vérifier Gmail et traiter localement les fichiers en attente':'Vérifier Gmail maintenant';
+  button.setAttribute('aria-label',button.title);
+  window.renderGmailBulkProgress?.();
 }
 async function checkGmailNow(){
-  if(!hasValidGhToken()||!gmailCheckReady||gmailCheckBusy||gmailCheckPending||gmailSettingsBusy||gmailDiagnosticSnapshot?.label==='En traitement')return;
-  const token=getToken(),button=document.getElementById('gmail-import-check');
+  if(!hasValidGhToken()||!gmailCheckReady||gmailCheckBusy||gmailCheckPending||gmailSettingsBusy||window.gmailBulkBusy?.()||window.gmailLocalBusy?.())return;
+  const token=getToken(),button=document.getElementById('gmail-import-check'),generation=++gmailCheckGeneration;
+  const valid=()=>generation===gmailCheckGeneration&&hasValidGhToken()&&getToken()===token&&gmailMonitorOnScreen();
+  if(!gmailCheckCanVerify&&window.runGmailBulk){void runGmailBulk({token,verification:'Vérification Gmail indisponible ; file déjà reçue.'});return;}
   gmailCheckBusy=true;button.disabled=true;button.textContent='Check…';button.style.opacity='0.5';showGmailCheckPending();
   try{
     const config=await ghReadJsonFile(GMAIL_IMPORT_CONFIG);
-    if(!hasValidGhToken()||getToken()!==token)return;
+    if(!valid())return;
     if(config.enabled!==true)throw new Error('Import désactivé');
     const requestedAt=Date.now();
     const result=await ghUpload('gmail-import/check.json',JSON.stringify({requestedAt,nonce:mvtUUID()}));
-    if(!hasValidGhToken()||getToken()!==token)return;
+    if(!valid())return;
     if(!result.ok)throw new Error(result.msg);
     gmailCheckPending=requestedAt;gmailCheckPollAt=0;
     button.title='Demande envoyée, vérification en attente';
-  }catch(e){if(hasValidGhToken()&&getToken()===token){toast('✕ Vérification Gmail : '+e.message,'error');}}
+  }catch(e){if(valid()){if(window.runGmailBulk&&gmailMonitorOnScreen())void runGmailBulk({token,verification:'Vérification Gmail impossible ; file déjà reçue.'});else toast('✕ Vérification Gmail : '+e.message,'error');}}
   finally{
-    if(getToken()===token){
+    if(valid()){
       gmailCheckBusy=false;
-      if(!gmailCheckPending){button.disabled=false;button.textContent='Check';button.style.opacity='1';setGmailDiagnostic(gmailDiagnosticSnapshot);}
+      if(!gmailCheckPending&&!window.gmailBulkBusy?.()){button.disabled=false;button.textContent='Check';button.style.opacity='1';setGmailDiagnostic(gmailDiagnosticSnapshot);}
       void refreshGmailImport();
     }
   }
@@ -7947,6 +7963,7 @@ installMvtPressFeedback(document,window);
 <script src="./mvt-levees-j63.js?v=92"></script>
 <script src="./mvt-perf.js?v=1"></script>
 <script src="./dds/mvt-import-codec.js?v=1"></script>
-<script src="./mvt-gmail-local.js?v=1"></script>
+<script src="./mvt-gmail-local.js?v=2"></script>
+<script src="./mvt-gmail-bulk.js?v=1"></script>
 </body>
 </html>
