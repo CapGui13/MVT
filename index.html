@@ -167,6 +167,18 @@
   .mvt-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px;}
   .mvt-dialog-actions button{padding:10px 15px;border:1px solid var(--border);border-radius:9px;font:inherit;cursor:pointer;background:var(--bg3);color:var(--text);}
   .mvt-dialog-actions button:last-child{background:var(--text);color:var(--bg);}
+  #mvt-session-conflict{box-sizing:border-box;width:min(92vw,460px);}
+  #mvt-session-conflict .conflict-context{font-weight:600;margin:0 0 12px;color:var(--text);}
+  #mvt-session-conflict dl{margin:0;display:grid;gap:8px;}
+  #mvt-session-conflict dl>div{border:1px solid var(--border);border-radius:8px;padding:9px 10px;background:var(--bg3);}
+  #mvt-session-conflict dt{font-size:12px;color:var(--text2);font-weight:600;margin-bottom:4px;}
+  #mvt-session-conflict dd{margin:0;line-height:1.4;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:24vh;overflow:auto;}
+  #mvt-session-conflict dd.empty{color:var(--text2);font-style:italic;}
+  #mvt-session-conflict .conflict-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px;}
+  #mvt-session-conflict .conflict-actions button{min-height:44px;padding:9px;border:1px solid var(--border);border-radius:9px;background:var(--bg3);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer;}
+  #mvt-session-conflict .conflict-actions button[value="cancel"]{grid-column:1/-1;background:transparent;color:var(--text2);font-weight:400;}
+  #mvt-session-conflict .conflict-actions button:focus-visible{outline:2px solid var(--text);outline-offset:2px;}
+  @media(max-width:350px){#mvt-session-conflict{padding:14px}#mvt-session-conflict .conflict-actions{grid-template-columns:1fr}}
   .mvt-dialog-actions .danger{background:#991b1b!important;color:white!important;}
   @media(prefers-reduced-motion:reduce){.mvt-spinner,.session-row-loading .option-main::after,.mvt-busy::after,.mvt-progress:not([hidden])::before,.mvt-dialog[open]{animation:none;}}
 
@@ -2409,19 +2421,53 @@ function mergeSessionDraft(base,local,remote,resolve){
   return {data:merged,conflicts};
 }
 
-function resolveSessionConflict(c){
-  const show=v=>v===''?'(vide)':String(v);
-  for(;;){
-    const reply=window.prompt(
-      'Modification simultanée — '+(c.board?'donne '+c.board+' / '+c.field:c.field)+
-      '\n\nÀ l’ouverture : '+show(c.base)+'\nTa version : '+show(c.local)+
-      '\nVersion GitHub : '+show(c.remote)+
-      '\n\nL = garder ta version ; G = garder GitHub ; Annuler = ne rien publier.','');
-    if(reply===null)return null;
-    const answer=reply.trim().toUpperCase();
-    if(answer==='L')return 'local';
-    if(answer==='G')return 'remote';
+// Collect conflicts without mutating editor/remote state. The first merge is
+// only a dry run: no provisional choice can be published. Replay only after
+// every conflict has been explicitly resolved.
+async function mergeSessionDraftInteractive(base,local,remote,stillCurrent,resolve=resolveSessionConflict){
+  const conflicts=[],choices=[];
+  mergeSessionDraft(base,local,remote,c=>{conflicts.push(c);return 'remote';});
+  const valid=()=>hasAdminGhToken()&&stillCurrent();
+  for(let i=0;i<conflicts.length;i++){
+    if(!valid())throw new Error('Brouillon ou accès modifié pendant la fusion.');
+    const answer=await resolve(conflicts[i],i+1,conflicts.length);
+    if(!valid())throw new Error('Brouillon ou accès modifié pendant la fusion.');
+    if(answer!=='local'&&answer!=='remote')throw new Error('Fusion annulée : modifications locales conservées.');
+    choices.push(answer);
   }
+  if(!valid())throw new Error('Brouillon ou accès modifié pendant la fusion.');
+  let i=0;
+  return mergeSessionDraft(base,local,remote,()=>choices[i++]);
+}
+
+function resolveSessionConflict(c,number=1,total=1){
+  const dialog=document.getElementById('mvt-session-conflict');
+  // Failing closed on unsupported browsers is safer than an ambiguous
+  // default or a blocked native prompt.
+  if(!dialog||dialog.open||typeof dialog.showModal!=='function')return Promise.resolve(null);
+  const fields={date:'Date',ns:'Contrat NS',eo:'Contrat EO',noteNs:'Annotation NS',noteEo:'Annotation EO',noteN:'Annotation Nord',noteS:'Annotation Sud',noteE:'Annotation Est',noteO:'Annotation Ouest'};
+  const values=['base','local','remote'].map(key=>dialog.querySelector('[data-conflict-value="'+key+'"]'));
+  const show=v=>v===''?'(vide)':String(v);
+  dialog.querySelector('#mvt-conflict-context').textContent=(c.board?'Donne '+c.board+' · ':'')+(fields[c.field]||c.field)+' · Conflit '+number+'/'+total;
+  values.forEach((el,i)=>{
+    const value=[c.base,c.local,c.remote][i];
+    el.textContent=show(value);el.classList.toggle('empty',value==='');
+  });
+  return new Promise(resolve=>{
+    const finish=()=>{
+      const answer=dialog.returnValue;
+      dialog.querySelector('#mvt-conflict-context').textContent='';
+      values.forEach(el=>{el.textContent='';el.classList.remove('empty');});
+      resolve(answer==='local'||answer==='remote'?answer:null);
+    };
+    dialog.returnValue='cancel';
+    dialog.addEventListener('close',finish,{once:true});
+    try{
+      dialog.showModal();
+      dialog.querySelector('button[value="cancel"]').focus({preventScroll:true});
+      dialog.scrollTop=0;
+    }catch(e){dialog.removeEventListener('close',finish);finish();}
+  });
 }
 
 
@@ -6120,6 +6166,7 @@ async function publish(){
   syncEditorDraftGuard();
   const publishButton=document.getElementById('mvt-publish-btn');
   const releaseButton=mvtBusy(publishButton,'Publication…');
+  let conflictDialogUsed=false;
   try{
     // Si un PBN vient d'être choisi, attendre explicitement la fin de sa lecture.
     // C'est le garde-fou principal contre le couple JSON présent / PBN absent.
@@ -6166,7 +6213,10 @@ async function publish(){
         // Un remplacement de PBN peut changer les cartes elles-mêmes :
         // ne pas fusionner automatiquement des notes sur des donnes différentes.
         if(hasLocalPbn)throw new Error('Séance et PBN potentiellement modifiés en parallèle. Brouillon conservé : vérifier les fichiers avant publication.');
-        sorted=mergeSessionDraft(revision.base,sorted,remote,resolveSessionConflict).data;
+        sorted=(await mergeSessionDraftInteractive(revision.base,sorted,remote,editorUnchanged,(c,i,total)=>{
+          conflictDialogUsed=true;
+          return resolveSessionConflict(c,i,total);
+        })).data;
         expectedJsonSha=currentSha;
         mergedRemote=true;
       }
@@ -6215,6 +6265,7 @@ async function publish(){
   }catch(e){toast('✕ Publication : '+e.message,'error');}
   finally {
     publishRunning=false;syncEditorDraftGuard();releaseButton();
+    if(conflictDialogUsed&&hasAdminGhToken()&&document.getElementById('s-gen2')?.classList.contains('active'))publishButton?.focus();
   }
 }
 
@@ -6958,6 +7009,14 @@ function clearPrivateSessionData(){
   try{chipSaveBusy=null;}catch(e){}
   try{clearSessionJsonCache();}catch(e){}
   try{document.getElementById('mvt-dialog')?.close('cancel');}catch(e){}
+  try{
+    const conflict=document.getElementById('mvt-session-conflict');
+    if(conflict?.open)conflict.close('cancel');
+    if(conflict){
+      conflict.querySelector('#mvt-conflict-context').textContent='';
+      conflict.querySelectorAll('[data-conflict-value]').forEach(el=>{el.textContent='';el.classList.remove('empty');});
+    }
+  }catch(e){}
   try{const el=document.getElementById('par-toast');el.classList.remove('show');el.textContent='';}catch(e){}
   try{cancelTournoiRefresh();deletedSessionVersions.clear();}catch(e){}
   // Effacer les caches et états privés en mémoire/localStorage.
@@ -7859,6 +7918,21 @@ installMvtPressFeedback(document,window);
     <input id="mvt-dialog-input" type="text" aria-label="Nouveau nom" hidden autocomplete="off">
     <div class="mvt-dialog-actions"><button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Annuler</button><button type="submit" id="mvt-dialog-ok" value="ok">Confirmer</button></div>
   </form>
+</dialog>
+<dialog id="mvt-session-conflict" class="mvt-dialog" aria-labelledby="mvt-conflict-title" aria-describedby="mvt-conflict-context">
+  <h2 id="mvt-conflict-title">Modification simultanée</h2>
+  <p id="mvt-conflict-context" class="conflict-context"></p>
+  <dl>
+    <div><dt>À l’ouverture</dt><dd tabindex="0" data-conflict-value="base"></dd></div>
+    <div><dt>Ta modification</dt><dd tabindex="0" data-conflict-value="local"></dd></div>
+    <div><dt>Version GitHub</dt><dd tabindex="0" data-conflict-value="remote"></dd></div>
+  </dl>
+  <p>Choisis la version à conserver. Annuler laisse le brouillon intact et ne publie rien.</p>
+  <div class="conflict-actions">
+    <button type="button" value="local" onclick="this.closest('dialog').close('local')">Garder ma modification</button>
+    <button type="button" value="remote" onclick="this.closest('dialog').close('remote')">Garder la version GitHub</button>
+    <button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Annuler la publication</button>
+  </div>
 </dialog>
 <script src="./mvt-levees-j63.js?v=91"></script>
 <script src="./mvt-perf.js?v=1"></script>

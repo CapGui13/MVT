@@ -75,6 +75,26 @@ function atomic({entries=fixtureEntries,fail='',race=false,uncertain=false,stale
  assert.deepEqual(applied,['atomic',jsonFname+':new-json',pbnFname+':new-pbn','record:new-json','clean']);
  assert.equal(env.window._donnesFichier,jsonFname);assert.equal(env.pbnImportPromise,null);assert.equal(env.pbnBytes,null);
  assert.ok(toasts.some(t=>t.includes('publiés ensemble')));
+ // Async conflict choices are dry-run first; cancellation at any stage
+ // must leave every source intact and never accept a provisional choice.
+ const merge=new Function('noteFields','boardNoteValue','hasAdminGhToken',section('function mergeSessionDraft(','// Token GitHub :')+'\nreturn mergeSessionDraftInteractive;')(
+  ()=>['noteNs','noteEo'],(row,field)=>row[field]||'',()=>true);
+ const original={5:{ns:'3SA',eo:'2C',noteNs:'base NS',noteEo:'base EO'},6:{ns:'3SA',eo:'',noteNs:'base 6',noteEo:''}};
+ const local=JSON.parse(JSON.stringify(original)),remote=JSON.parse(JSON.stringify(original));
+ local[5].noteEo='local EO';local[6].noteNs='local 6';remote[5].noteEo='';remote[5].noteNs='distant NS';remote[6].noteNs='distant 6';
+ const mergeBefore=JSON.stringify([original,local,remote]),seen=[];
+ const merged=await merge(original,local,remote,()=>true,async(c,i,total)=>{
+  assert.equal(total,2);seen.push([c.board,c.field,i]);return i===1?'local':'remote';
+ });
+ assert.deepEqual(seen,[['5','noteEo',1],['6','noteNs',2]]);
+ assert.equal(merged.data[5].noteEo,'local EO');assert.equal(merged.data[5].noteNs,'distant NS');assert.equal(merged.data[6].noteNs,'distant 6');
+ assert.equal(JSON.stringify([original,local,remote]),mergeBefore);
+ await assert.rejects(merge(original,local,remote,()=>true,async(c,i)=>i===1?'local':null),/Fusion annulée/);
+ let mergeCurrent=true;
+ await assert.rejects(merge(original,local,remote,()=>mergeCurrent,async()=>{mergeCurrent=false;return 'local';}),/Brouillon ou accès modifié/);
+ assert.equal(JSON.stringify([original,local,remote]),mergeBefore);
+ const independent=await merge(original,local,{...original,5:{...original[5],noteNs:'distant NS'}},()=>true,async()=>{assert.fail('Pas de conflit');});
+ assert.equal(independent.data[5].noteEo,'local EO');assert.equal(independent.data[5].noteNs,'distant NS');
  // A newer directly read version survives an older inventory and remains cacheable.
  const calls=[];let token='t';
  const session=new Function('getToken','hasValidGhToken','ghReadJsonFile','isSessionFile',section('const sessionJsonCache=','// Token GitHub :')+'\nreturn {read:readSessionJson,remember:rememberSessionDirectory,version:currentSessionVersion,record:recordSessionRevision,sequence:()=>sessionVersionSequence,clear:clearSessionJsonCache};')(()=>token,()=>true,async(n,r,version)=>{calls.push(n);version('new');return {1:{ns:'3SA'}};},()=>true);
