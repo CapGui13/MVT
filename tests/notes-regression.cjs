@@ -666,7 +666,7 @@ console.log('iOS opening scroll reset and actual padding diagnostic present.');
 // Import manual : la validation rapide et le parseur doivent partager la
 // même interprétation. Donne fictive fixe, table calculée par endplay 0.5.12.
 {
- const start=html.indexOf('function hasCompletePbnAnalysis('), end=html.indexOf('// Estimation empirique',start);
+ const start=html.indexOf('function hasCompletePbnAnalysis('), end=html.indexOf('// Analyse manuelle locale',start);
  const ps=html.indexOf('function normalizeContract('), pe=html.indexOf('// ─── GitHub ─',ps);
  const check=new Function('const MAX_SESSION_BOARDS=40;'+html.slice(start,end)+html.slice(ps,pe)+'\nreturn {hasCompletePbnAnalysis,parsePBN};')();
  const hands=['J86.KJT.762.QJ54','T52.A65.JT983.AT','AQ943.8742.K.982','K7.Q93.AQ54.K763'];
