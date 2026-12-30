@@ -192,6 +192,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    function update(){
     const ctx=snapshot();
     if(!ctx){current=null;if(!backgroundValid(request))cancel();draw(null,null,'unavailable');return;}
+    if(ctx.localOnly){cancel();current=null;draw(ctx,null,'local');return;}
     const key=cacheKey(ctx);
     if(current&&current.key===key&&current.deals===ctx.deals&&current.rows===ctx.rows){draw(ctx,current.index,current.state);return;}
     if(request&&request.key!==key)cancel();
@@ -201,6 +202,27 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    }
    return {update,prefetch,refresh(){if(current){validated.delete(current.key);if(request?.key===current.key)cancel();}current=null;update();},clear};
   }
+ // The local fallback never manufactures J62 profiles. For competition,
+ // explicitly list announced contracts (not an inferred remote reference).
+ function localPositions(ctx){
+  if(!ctx.referenceReport)return api.candidates(ctx.deal,root.MVTJ41ParCompat);
+  const row=ctx.rows?.[Number(ctx.deal.Board)]||{},dd=ctx.deal._difficultyDD||{},out=new Map(),fr={P:'S',C:'H',K:'D',T:'C',SA:'NT'};
+  for(const [field,side] of [['ns','NS'],['eo','EW']])for(const label of String(row[field]||'').split(';').map(x=>x.trim())){
+   const m=label.match(/^([1-7])(SA|P|C|K|T)(XX|X)?(=|[+-]\d+)?$/i);if(!m)continue;
+   const denom=fr[m[2].toUpperCase()],targets=[...side].map(d=>dd[d+':'+denom]);if(targets.some(t=>!Number.isInteger(t)||t<0||t>13))continue;
+   const target=Math.max(...targets),diff=target-6-Number(m[1]),par=side+' '+m[1]+denom+(m[3]||'').toUpperCase()+(diff===0?'=':diff>0?'+'+diff:diff);
+   const cs=api.candidates({...ctx.deal,ParContract:par},root.MVTJ41ParCompat);
+   for(const p of cs.positions){const existing=out.get(p.key);if(existing){if(!existing.labels.includes(label))existing.labels.push(label);}else out.set(p.key,{...p,labels:[label]});}
+  }
+  return {positions:[...out.values()],reason:'Aucun contrat annoncé calculable.'};
+ }
+ function checkedLocal(position,cards){
+  const hand=root.MVTJ33.parsePBN(position.deal)[('NESW'.indexOf(position.declarer)+1)%4];
+  const legal=[...'SHDC'].flatMap((s,i)=>[...'23456789TJQKA'].filter((_,r)=>hand[i]&(1<<r)).map(r=>s+r));
+  if(!Array.isArray(cards)||cards.length!==13||new Set(cards.map(x=>x.card)).size!==13||cards.some(x=>!legal.includes(x.card)||!Number.isInteger(x.score)||x.score<0||x.score>13))throw Error('Entames locales invalides');
+  const best=Math.max(...cards.map(x=>x.score));if(13-best!==position.target)throw Error('Entame et table DDS discordantes');
+  return {...position,j62:{optimalOpeningCards:cards.filter(x=>x.score===best).map(x=>x.card)}};
+ }
  function install(){
   if(!api||!root.MVTJ62||root.MVTLeveesJ63Installed)return;
   const old=root.visuRender;if(typeof old!=='function')return;
@@ -219,6 +241,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    function snapshot(){try{
     if(!document.getElementById('s-visu')?.classList.contains('active'))return null;
     const rows=visuSessionRows,competition=rows===donnes?editorCompetition:rows?.competition===true;
+    if(!root._donnesFichier&&typeof pbnFile==='string'&&pbnFile&&difficultyScope()&&Array.isArray(visuDeals)&&visuDeals.length)return {localOnly:true,scope:difficultyScope(),sha:'local',referenceReport:false,deals:visuDeals,rows,deal:visuDeals[visuIdx]};
     const ctx=sessionContext(root._donnesFichier,visuDeals,rows,competition);
     return ctx?{...ctx,deal:visuDeals[visuIdx]}:null;
    }catch(_){return null;}}
@@ -297,22 +320,68 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
    if(!cs.positions.length)return false;
    return renderOpeningPositions(panel,cs.positions,index);
   }
+  let localJob=null,localScope=null,localChoice=null,localBoard=null;
+  const localCache=new Map();
+  function stopLocal(){if(localJob){localJob.worker.terminate();clearTimeout(localJob.timer);localJob=null;}}
+  function clearLocal(){stopLocal();localCache.clear();localScope=null;localChoice=null;localBoard=null;}
+  function localSignature(ctx){return JSON.stringify([ctx.scope,ctx.sha,ctx.jsonSha,ctx.referenceReport,ctx.deal?.Board,ctx.deal?.Deal,ctx.deal?.ParContract,ctx.rows?.[Number(ctx.deal?.Board)]?.ns||'',ctx.rows?.[Number(ctx.deal?.Board)]?.eo||'']);}
+  function fillLocal(opening,ctx){
+   const sig=localSignature(ctx),scope=JSON.stringify([ctx.scope,ctx.sha,ctx.jsonSha,ctx.referenceReport]);
+   if(localScope!==scope){clearLocal();localScope=scope;}
+   if(localBoard!==sig){stopLocal();localBoard=sig;localChoice=null;}
+   let cs;try{cs=localPositions(ctx);}catch(_){cs={positions:[],reason:'Position DDS indisponible.'};}
+   if(!cs.positions.length){opening.append(node('p',cs.reason||'Position DDS indisponible.'));return;}
+   const pos=cs.positions.find(x=>x.key===localChoice)||cs.positions[0];localChoice=pos.key;
+   const formatter=ctx.referenceReport?x=>x:root.MVTJ62.formatOpeningContract;
+   const pick=node('select');pick.setAttribute('aria-label','Contrat et déclarant pour le calcul local de l’entame');pick.style.cssText='width:100%;margin:6px 0;';
+   for(const p of cs.positions){const o=node('option',p.labels.map(formatter).join(' / ')+' par '+seatName(p.declarer));o.value=p.key;pick.append(o);}
+   pick.value=pos.key;pick.onchange=()=>{localChoice=pick.value;stopLocal();c.update();};opening.append(pick);
+   opening.append(node('small',ctx.referenceReport?'Contrats annoncés — calcul local à double-mort, indépendamment du rapport de référence.':'PAR — calcul local à double-mort.'));
+   const area=node('div');opening.append(area);
+   const key=sig+'|'+pos.key;
+   const show=row=>{area.replaceChildren();if(!row){area.append(node('p','Calcul local de l’entame indisponible.'));const retry=node('button','Réessayer le calcul local');retry.type='button';retry.onclick=()=>{localCache.delete(key);c.update();};area.append(retry);return;}
+    const advice=root.MVTJ62.displayOpeningAdvice(row);
+    if(advice.kind==='none')area.append(node('p',advice.bad.length?'Pas d’avertissement d’entame utile selon les critères usuels.':'Toutes les entames sont optimales à double-mort.'));
+    else appendOpening(area,advice,'');
+   };
+   if(localCache.has(key)){show(localCache.get(key));return;}
+   area.append(node('p','Calcul de l’entame sur cet appareil…'));
+   if(localJob?.key===key){localJob.show=show;return;}
+   stopLocal();
+   try{
+    const worker=new Worker(new URL('./dds/mvt-opening-worker.js',document.baseURI));
+    const job={key,worker,show,timer:null};localJob=job;
+    const finish=row=>{if(localJob!==job)return;stopLocal();const live=snapshot();if(!live||localSignature(live)!==sig||localChoice!==pos.key)return;
+     localCache.set(key,row);while(localCache.size>12)localCache.delete(localCache.keys().next().value);job.show(row);};
+    job.timer=setTimeout(()=>finish(null),15000);
+    worker.onerror=()=>finish(null);worker.onmessage=({data})=>{try{finish(checkedLocal(pos,data.cards));}catch(_){finish(null);}};
+    worker.postMessage({deal:pos.deal,declarer:pos.declarer,denom:pos.denom});
+   }catch(_){show(null);}
+  }
   function draw(ctx,index,state){
    if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}
    const host=document.getElementById('visu-content');if(!host)return;
    host.querySelector('#mvt-levees-j63')?.remove();host.querySelector('#mvt-opening-analysis')?.remove();
-   if(!ctx||!ctx.deal)return;
+   if(!ctx||!ctx.deal){stopLocal();return;}
    const panel=ctx.referenceReport?foldPanel('mvt-levees-j63','Levées par couleur','tricks'):null;
    const opening=foldPanel('mvt-opening-analysis','Analyse de l’entame','opening');
    let showOpening=true;
    const mount=()=>{if(showOpening)host.append(opening);if(panel)host.append(panel);};
    if(state!=='ready'){
-    const message=state==='loading'?'Chargement…':'Calcul de l’entame en attente ou indisponible.';
-    if(panel)panel.append(node('p',state==='loading'?'Chargement…':'Calcul du contrat de référence en attente ou indisponible.'));
-    opening.append(node('p',message));
-    if(state!=='loading'){const retry=node('button','Réessayer');retry.type='button';retry.onclick=()=>c.refresh();opening.append(retry);retryTimer=setTimeout(()=>{if(!document.hidden&&snapshot())c.refresh();},30000);}
-    mount();return;
+    if(panel)panel.append(node('p',state==='loading'?'Chargement du rapport de levées par couleur…':'Rapport de levées par couleur indisponible (non calculé localement).'));
+    if(state!=='loading'&&panel){const retry=node('button','Réessayer le rapport');retry.type='button';retry.onclick=()=>c.refresh();panel.append(retry);}
+    // Preserve remote discovery while the private viewer remains open.
+    // The local result is cached and remains visible during a remote retry.
+    if(state==='unavailable'&&!ctx.localOnly){
+     const sig=localSignature(ctx);
+     retryTimer=setTimeout(function retryPublishedOpening(){
+      retryTimer=null;const live=snapshot();
+      if(!document.hidden&&live&&!live.localOnly&&localSignature(live)===sig)c.refresh();
+     },30000);
+    }
+    fillLocal(opening,ctx);mount();return;
    }
+   stopLocal();
    if(!ctx.referenceReport){showOpening=renderParOpening(opening,ctx,index);mount();return;}
    const meta=index.reference(ctx.deal.Board),sessionRow=visuSessionRow(ctx.deal),ref=meta?.reference;
    if(!meta||meta.ns!==String(sessionRow.ns||'')||meta.eo!==String(sessionRow.eo||'')){panel.append(node('p','Contrats modifiés : publie la séance pour actualiser les levées.'));opening.append(node('p','Publie la séance pour actualiser l’analyse de l’entame.'));mount();return;}
@@ -363,7 +432,7 @@ const api=Object.freeze({fromRow,score});if(false){}else{if(Object.hasOwn(host,'
      c.prefetch(ctx,valid);
     }catch(_){}
    };
-   root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>{c.clear();if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}chosen=null;profile=null;lead=null;last=null;controlsOpen=false;};
+   root.MVTLeveesJ63Refresh=()=>c.refresh();root.MVTLeveesJ63ClearCache=()=>{clearLocal();c.clear();if(retryTimer!==null){clearTimeout(retryTimer);retryTimer=null;}chosen=null;profile=null;lead=null;last=null;controlsOpen=false;};
   const screen=document.getElementById('s-visu');if(screen)new MutationObserver(()=>{if(!screen.classList.contains('active'))c.update();}).observe(screen,{attributes:true,attributeFilter:['class']});
   root.addEventListener('storage',e=>{if(e.key==='gh_token'||e.key==='gh_token_scope'||e.key===null){root.MVTLeveesJ63ClearCache();safeUpdate();}});
  }
