@@ -5633,6 +5633,39 @@ function detectHandFeatures(hands) {
   };
 }
 
+// Si le camp contrôle assez de cartes maîtresses consécutives pour épuiser
+// les adversaires en tête, et que chaque départ d'un de ces honneurs
+// réalise ce résultat, aucune position d'honneur ne guide un choix utile.
+// Les adversaires conservent leurs plus grosses cartes (pire cas) ; les
+// deux mains du camp peuvent reprendre la main à l'extérieur comme dans
+// handFeatCanRunSuit. Ne pas confondre D-V secs contre 8 cartes (3/2), où
+// jouer en tête plutôt que tenter une impasse est une véritable indication.
+function handFeatNaturalCashIsEnough(hands,suit,own) {
+  const ranks='AKQJT98765432', dirs=['N','E','S','W'];
+  const initial=dirs.map(d=>[...((hands[d] && hands[d][suit])||'')].sort((a,b)=>ranks.indexOf(a)-ranks.indexOf(b)));
+  const mine=dirs.map(d=>own.includes(d));
+  const top=[];
+  for(const rank of ranks){
+    if(!initial.some((c,i)=>mine[i]&&c.includes(rank)))break;
+    top.push(rank);
+  }
+  const maxOpp=Math.max(...initial.map((c,i)=>mine[i]?0:c.length));
+  if(!maxOpp||top.length<maxOpp)return false;
+  return top.every(first=>{
+    const cards=initial.map(c=>c.slice());
+    let lead=first;
+    while(cards.some((c,i)=>!mine[i]&&c.length)){
+      const owner=cards.findIndex((c,i)=>mine[i]&&c.includes(lead));
+      const highestOpp=ranks.split('').find(r=>cards.some((c,i)=>!mine[i]&&c.includes(r)));
+      if(owner<0||ranks.indexOf(lead)>=ranks.indexOf(highestOpp))return false;
+      cards[owner].splice(cards[owner].indexOf(lead),1);
+      cards.forEach((c,i)=>{if(i!==owner)c.pop();});
+      lead=ranks.split('').find(r=>cards.some((c,i)=>mine[i]&&c.includes(r)));
+    }
+    return true;
+  });
+}
+
 // Affinage des notes de jeu : règles locales, indépendantes du numéro de donne.
 function refineHandNotes(hands, contracts, legacy, side) {
   const compass=['N','E','S','W'], own=side==='NS'?['N','S']:['E','W'], opp=compass.filter(d=>!own.includes(d));
@@ -5654,7 +5687,7 @@ function refineHandNotes(hands, contracts, legacy, side) {
   };
   const descriptive=n=>/^[ARDV]+[PCKT](?=\s|$)/i.test(n);
   const shown=new Set(String(contracts||'').split(/\s*;\s*/).map(p=>p.match(/^[1-7]([PCKT])(?=$|[xX+\-=])/i)?.[1]?.toUpperCase()).filter(Boolean));
-  const splits=[], actions=new Map(), voidSuits=new Set(), excluded=new Set();
+  const splits=[], actions=new Map(), voidSuits=new Set(), excluded=new Set(), cashOnlySuits=new Set();
   for(const s of ['S','H','D','C']){
     const color=fr[s], cards=own.map(d=>get(d,s)).join('');
     const lengths=opp.map(d=>get(d,s).length).sort((a,b)=>b-a);
@@ -5665,6 +5698,7 @@ function refineHandNotes(hands, contracts, legacy, side) {
     }
     const has=(...r)=>r.every(x=>cards.includes(x));
     const missing=(...r)=>r.every(x=>!cards.includes(x));
+    if(handFeatNaturalCashIsEnough(hands,s,own)){cashOnlySuits.add(color);continue;}
     // Roi sec sans promotion possible : les deux mains sont au plus troisièmes,
     // A sans D/V, et D-V restent protégés ensemble dans la main longue.
     if(has('A')&&missing('K','Q','J')&&own.every(d=>get(d,s).length<=3)&&
@@ -5756,7 +5790,7 @@ function refineHandNotes(hands, contracts, legacy, side) {
   for(const n of notes){
     const color=suitOf(n);
     if([...excluded].some(x=>n===x||n.startsWith(x+' en ')))continue;
-    if(color&&actions.has(color))continue;
+    if(color&&(actions.has(color)||cashOnlySuits.has(color)))continue;
     if(color&&voidSuits.has(color)&&descriptive(n))continue;
     // Harmonisation des anciennes consignes, sans changer le maniement.
     const m=n.match(/^petit vers ([ARDVX]|10|[2-9])([PCKT])$/);
