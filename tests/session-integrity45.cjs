@@ -115,14 +115,34 @@ function atomic({entries=fixtureEntries,fail='',race=false,uncertain=false,stale
  data={1:{ns:'3SA'}};draft.sync();assert.equal(draft.dirty(),true);assert.equal(status.hidden,false);
  let prevented=false;handlers.get('beforeunload')({preventDefault:()=>{prevented=true;}});assert.equal(prevented,true);
  assert.equal(await draft.confirm(),false);assert.equal(draft.dirty(),true);answer=true;assert.equal(await draft.confirm(),true);draft.abandon();assert.equal(handlers.size,0);
- // A network failure during the same DDS job retries, not a second upload.
- const requestIds=[],polls=[],delays=[];let tries=0,upload=0,now=0;
- const calc=new Function('hasValidGhToken','getToken','mvtUUID','setManualImportProgress','ghUpload','bytesToBase64','manualImportBoardEstimate','manualImportEstimateSeconds','manualImportCountdownText','ghReadJsonFile','hasCompletePbnAnalysis','parsePBN','rememberManualImportDuration','MAX_SESSION_BOARDS','Date','setInterval','clearInterval','setTimeout',
-  section('function manualImportTransientError(','async function importPBN(')+'\nreturn calculateManualPbn;')(
-  ()=>true,()=> 't',()=> 'uuid',()=>{},async path=>{requestIds.push(path);return ++upload===1?{ok:false,msg:'Connexion GitHub impossible'}:{ok:false,uncertain:true};},()=> 'x',()=>1,()=>30,()=> 'Calcul…',
-  async path=>{polls.push(path);if(++tries===1)throw Error('GitHub : délai de lecture dépassé.');if(tries===2)throw Error('GitHub : erreur 503');if(tries===3)throw Error('GitHub : erreur 404');return {ok:true,name:'test.pbn',count:1,pbn:'PBN'};},
-  ()=>true,()=>({count:1}),()=>{},40,{now:()=>now},()=>1,()=>{},(fn,delay)=>{delays.push(delay);now+=delay;fn();});
- assert.equal(new TextDecoder().decode(await calc('test.pbn',Uint8Array.of(1),()=>true)),'PBN');
- assert.equal(new Set(requestIds).size,1);assert.equal(new Set(polls).size,1);assert.equal(upload,2);assert.ok(delays.includes(6000));assert.ok(delays.includes(12000));
- console.log('V45: atomic publication, collision/concurrency, uncertain writes, current cache, PBN parsing, draft protection, DDS retry passed.');
+ // The manual DDS path is entirely local. Worker errors, malformed replies
+ // and cancellation settle and terminate the one Worker without a remote retry.
+ const workers=[],progress=[];let current=true,mode='ok';
+ class WorkerFixture{
+  constructor(url){assert.equal(url,'./dds/mvt-import-worker.js?v=1');workers.push(this);}
+  postMessage(message,transfer){
+   assert.equal(message.type,'analyze');assert.equal(message.name,'test.pbn');assert.equal(transfer[0],message.bytes);
+   assert.deepEqual([...new Uint8Array(message.bytes)],[1]);
+   queueMicrotask(()=>{
+    if(mode==='error')return this.onmessage?.({data:{type:'error',error:'DDS local indisponible'}});
+    if(mode==='cancel'){current=false;return this.onmessage?.({data:{type:'progress',done:0,total:1}});}
+    if(mode==='malformed')return this.onmessage?.({data:{type:'result',count:1,pbn:'PBN'}});
+    this.onmessage?.({data:{type:'progress',done:0,total:1}});
+    this.onmessage?.({data:{type:'progress',done:1,total:1}});
+    this.onmessage?.({data:{type:'result',count:1,pbn:'PBN'}});
+   });
+  }
+  terminate(){this.terminated=true;}
+ }
+ const calc=new Function('hasValidGhToken','getToken','setManualImportProgress','readAnalyzedPbn','MAX_SESSION_BOARDS','Worker','WebAssembly','document',
+  section('async function calculateManualPbn(','async function importPBN(')+'\nreturn calculateManualPbn;')(
+  ()=>true,()=>token,m=>progress.push(m),()=>[{}],40,WorkerFixture,{}, {hidden:false,addEventListener(){},removeEventListener(){}});
+ const bytes=Uint8Array.of(1);
+ assert.equal(new TextDecoder().decode(await calc('test.pbn',bytes,()=>current)),'PBN');
+ assert.equal(bytes.length,1);assert.ok(progress.includes('Calcul double mort et PAR — 1/1 donnes'));
+ for(const [m,regex] of [['error',/indisponible/],['malformed',/incomplet/],['cancel',/annulé/]]){
+  mode=m;current=true;await assert.rejects(calc('test.pbn',bytes,()=>current),regex);
+ }
+ assert.equal(workers.length,4);assert(workers.every(w=>w.terminated));
+ console.log('V45: atomic publication, collision/concurrency, uncertain writes, current cache, PBN parsing, draft protection, local DDS Worker passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
