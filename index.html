@@ -1558,6 +1558,13 @@ html.mvt-s-large-text #token-modal :is(#mvt-install-info,#mvt-install-panel>p){f
   </div>
   <div id="gmail-diagnostic-content" style="font-size:13px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;"></div>
   <button type="button" id="gmail-diagnostic-retry" class="btn-go" style="margin-top:14px;display:none;" onclick="retryGmailImports()">Relancer les imports en échec</button>
+  <section id="gmail-local-panel" hidden style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px">
+    <strong>Traiter un fichier localement</strong>
+    <p style="font-size:12px;color:var(--text2);margin:7px 0">Calcul DDS sur cet appareil, sans GitHub Actions. Sélectionnez un fichier déjà reçu.</p>
+    <select aria-label="Fichier Gmail en attente" style="width:100%;max-width:100%;padding:8px;background:var(--bg3);color:var(--text);border:1px solid var(--border);border-radius:8px"></select>
+    <button type="button" class="btn-go" style="margin-top:8px" onclick="runGmailLocal()">Traiter et publier</button>
+    <p id="gmail-local-feedback" role="status" style="font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere"></p>
+  </section>
   <p id="gmail-diagnostic-feedback" role="status" style="font-size:12px;color:var(--text2);margin-top:8px;line-height:1.5;"></p>
 </dialog>
 <style>#gmail-diagnostic::backdrop{background:rgba(0,0,0,.7)}</style>
@@ -6339,10 +6346,11 @@ function gmailDiagnosticData(config,monitor,rows,workflowError,now=Date.now()){
   }
   if(late.length)lines.push(late.length+' fichier(s) en attente depuis plus de 25 minutes.');
   if(retryable)lines.push('La relance traite les fichiers encore en attente ou en échec. Les fichiers déjà publiés ne sont pas réimportés.');
-  return {label,color,retryable,message:lines.join('\n\n')};
+  return {label,color,retryable,localEligible:config.enabled===true&&(pending.length>0||failed.length>0),message:lines.join('\n\n')};
 }
 let gmailDiagnosticSnapshot=null,gmailRetryBusy=false,gmailRetryAt=0;
 function closeGmailDiagnostic(){
+  if(window.resetGmailLocal)resetGmailLocal();
   const dialog=document.getElementById('gmail-diagnostic');
   if(dialog?.open)dialog.close();
   document.getElementById('gmail-diagnostic-content').textContent='';
@@ -6363,14 +6371,14 @@ function setGmailDiagnostic(snapshot){
   status.textContent=snapshot?.label||'';
   status.style.whiteSpace=['En attente','En traitement','Vérification…'].includes(status.textContent)?'nowrap':'normal';
   status.style.color=snapshot?.color||'var(--text2)';
-  status.disabled=snapshot?.color!=='#f87171';
+  status.disabled=snapshot?.color!=='#f87171'&&!snapshot?.localEligible;
   status.style.cursor=status.disabled?'default':'pointer';
   status.style.textDecoration=status.disabled?'none':'underline dotted';
   status.title=status.disabled?'':'Afficher le diagnostic';
   renderGmailDiagnostic();
 }
 function openGmailDiagnostic(){
-  if(!hasValidGhToken()||!gmailDiagnosticSnapshot||gmailDiagnosticSnapshot.color!=='#f87171')return;
+  if(!hasAdminGhToken()||!gmailDiagnosticSnapshot||(gmailDiagnosticSnapshot.color!=='#f87171'&&!gmailDiagnosticSnapshot.localEligible))return;
   const dialog=document.getElementById('gmail-diagnostic');
   if(typeof dialog.showModal!=='function'){
     const snapshot=gmailDiagnosticSnapshot;
@@ -6380,6 +6388,7 @@ function openGmailDiagnostic(){
   }
   if(!dialog.open){document.getElementById('gmail-diagnostic-feedback').textContent='';dialog.showModal();}
   renderGmailDiagnostic();
+  void refreshGmailImport();
 }
 async function retryGmailImports(){
   if(!hasValidGhToken()||!gmailDiagnosticSnapshot?.retryable||gmailRetryBusy||Date.now()-gmailRetryAt<60000)return;
@@ -6546,6 +6555,7 @@ async function refreshGmailImport(){
     ]);
     if(!valid()||gmailSettingsBusy)return;
     const rows=gmailMonitorRows(state,monitor,null);
+    if(window.updateGmailLocal)updateGmailLocal(config,rows);
     setGmailDiagnostic(gmailDiagnosticData(config,monitor,rows,workflowError));
     setGmailCountdown(input.checked,monitor);
     renderGmailCheck(input.checked,monitor);
@@ -7936,5 +7946,7 @@ installMvtPressFeedback(document,window);
 </dialog>
 <script src="./mvt-levees-j63.js?v=91"></script>
 <script src="./mvt-perf.js?v=1"></script>
+<script src="./dds/mvt-import-codec.js?v=1"></script>
+<script src="./mvt-gmail-local.js?v=1"></script>
 </body>
 </html>
