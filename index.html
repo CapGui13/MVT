@@ -198,6 +198,7 @@ html.mvt-no-is:not(.mvt-pointer-feedback) button,html.mvt-no-is:not(.mvt-pointer
   /* Réserver les deux lignes avant la réponse du moniteur Gmail : aucun saut de la liste. */
   #gmail-home-header{grid-template-rows:minmax(25px,auto) minmax(22px,auto)!important;}
   #gmail-import-home{grid-template-rows:minmax(25px,auto) minmax(22px,auto);grid-template-rows:subgrid;}
+  #game-network-status[hidden],#game-network-retry[hidden]{display:none!important}
   #gmail-import-check[hidden]{display:inline-block;visibility:hidden;pointer-events:none;}
   #gmail-import-times{min-width:5ch;}
   #gmail-import-status{min-height:20px;}
@@ -1289,6 +1290,8 @@ html.mvt-s-large-text #token-modal :is(#mvt-install-info,#mvt-install-panel>p){f
 <!-- ÉCRAN 4 : JEU -->
 <div class="screen" id="s-jeu">
   <div class="prog"><div class="prog-fill" id="prog"></div></div>
+  <div id="game-network-status" hidden role="status" style="font-size:12px;color:var(--text2);margin-bottom:8px;line-height:1.4"></div>
+  <button type="button" class="btn-go" id="game-network-retry" hidden style="font-size:12px;margin-bottom:8px" onclick="retryResumeSession()">Recharger les donnes</button>
   <div class="ffb-round-grid" style="display:grid;grid-template-columns:80px 1fr 1fr 1fr;gap:8px;margin-bottom:.7rem">
     <!-- Cadran tour -->
     <div class="big-card" style="margin-bottom:0;padding:.5rem;flex-direction:column;align-items:center;justify-content:center;gap:3px">
@@ -2184,6 +2187,33 @@ function observeSessionVersion(fname,sha){
   while(observedSessionVersions.size>64)observedSessionVersions.delete(observedSessionVersions.keys().next().value);
 }
 let loadedSessionRevision=null;
+// La séance jouée a un instantané en mémoire indépendant du cache de la liste.
+// Jamais de mains, de contrats ou de jeton supplémentaires en stockage persistant.
+let activeGameSnapshot=null;
+function rememberActiveGameSession(fname,data,sha){
+  if(!fname||!sha||!hasValidGhToken())return null;
+  const {owner,repo}=getGhContext(),token=getToken();
+  const previous=activeGameSnapshot;
+  const same=previous&&previous.fname===fname&&previous.sha===sha&&previous.token===token&&previous.scope===owner+'/'+repo;
+  activeGameSnapshot={fname,data,sha,token,scope:owner+'/'+repo,pbn:same?previous.pbn:null};
+  return activeGameSnapshot;
+}
+function activeGameSession(fname){
+  const entry=activeGameSnapshot;
+  if(!entry||entry.fname!==fname)return null;
+  if(!hasValidGhToken()||entry.token!==getToken()){activeGameSnapshot=null;return null;}
+  const {owner,repo}=getGhContext();
+  if(entry.scope!==owner+'/'+repo||(isRestrictedGhToken()&&!restrictedSessionFile(fname))){activeGameSnapshot=null;return null;}
+  const known=currentSessionVersion(fname);
+  if(known&&known!==entry.sha){activeGameSnapshot=null;return null;}
+  return entry;
+}
+function forgetActiveGameSession(fname=null){
+  if(!fname||activeGameSnapshot?.fname===fname)activeGameSnapshot=null;
+}
+function forgetActiveGamePbn(fname){
+  if(activeGameSnapshot?.fname===fname.replace(/\.pbn$/i,'.json'))activeGameSnapshot.pbn=null;
+}
 const SESSION_DIRECTORY_TTL=30000;
 function mobileSessionPrefetch(){
   return typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(hover: none) and (pointer: coarse)').matches;
@@ -2223,11 +2253,12 @@ function observeMobileSessions(list){
 }
 function clearSessionJsonCache(){
   stopMobileSessionPrefetch();
-  sessionJsonCache.clear();sessionJsonPending.clear();observedSessionVersions.clear();
+  sessionJsonCache.clear();sessionJsonPending.clear();observedSessionVersions.clear();forgetActiveGameSession();
   sessionDirectory={token:null,at:0,versions:new Map()};
   loadedSessionRevision=null;
 }
 function forgetSessionJson(fname){
+  forgetActiveGameSession(fname);
   sessionJsonCache.delete(fname);sessionJsonPending.delete(fname);mobileSessionQueue.delete(fname);
   sessionDirectory.versions.delete(fname);observedSessionVersions.delete(fname);
 }
@@ -2247,6 +2278,11 @@ function rememberSessionDirectory(files,started=sessionVersionSequence){
     if(/\.pbn$/i.test(name)&&typeof invalidateSessionPbn==='function')invalidateSessionPbn(name);
   }
   sessionDirectory={token,at:Date.now(),versions};
+  if(activeGameSnapshot&&activeGameSnapshot.token===token){
+    const game=activeGameSnapshot,pbnName=game.fname.replace(/\.json$/i,'.pbn');
+    if(versions.get(game.fname)!==game.sha)forgetActiveGameSession(game.fname);
+    else if(game.pbn&&versions.get(pbnName)!==game.pbn.meta.sha)forgetActiveGamePbn(pbnName);
+  }
   for(const [name,entry] of sessionJsonCache)if(versions.get(name)!==entry.sha)sessionJsonCache.delete(name);
 }
 function currentSessionVersion(fname){
@@ -2770,6 +2806,7 @@ async function saveListeDonneChip(num, field, val, el){
     if(isCurrent()){
       donnesData=draft;
       recordSessionRevision(fname,result.sha||null,sorted);
+      rememberActiveGameSession(fname,draft,result.sha||null);
       if(field==='ns'||field==='eo')staleSessionDifficulty(fname);
       if(document.getElementById('s-liste-donnes').classList.contains('active'))renderListeDonnes();
       toast('✓ Modification enregistrée');
@@ -3251,9 +3288,11 @@ function start(){
   if(isHowell)cfg.seats={...competitionHowellSeats};
   if(competition){cfg.competition=true;if(!isHowell)cfg.seat=competitionSeat;}
   tourActuel=0;
+  gameDataUnavailable=false;
   saveState();
   goTo('s-jeu');
   render();
+  prepareActiveGamePbn();
 }
 
 
@@ -3265,7 +3304,7 @@ function renderFfbPlayBoards(container,boards,mySens,t,opacity){
   for(const d of boards){
     const info=donnesData[d];
     const row=document.createElement('div');row.className='ffb-play-row';row.style.opacity=opacity;
-    const canOpen=hasValidGhToken();
+    const canOpen=hasValidGhToken()&&!gameDataUnavailable;
     const num=canOpen?'<button type="button" class="ffb-play-num" aria-label="Ouvrir la donne '+d+'" onclick="openVisu('+d+')"><span>'+d+'</span><span aria-hidden="true" class="ffb-play-plus">+</span></button>':'<div class="ffb-play-num"><span>'+d+'</span></div>';
     const contract=field=>'<div class="ffb-play-contract">'+(info?.[field]?ffbListContractHTML(info[field]):anyInfo?'<span class="ffb-play-empty">—</span>':'')+'</div>';
     let notes='';
@@ -3287,6 +3326,7 @@ function renderFfbPlayBoards(container,boards,mySens,t,opacity){
 function render(){
   if(!cfg||!cfg.R) return;
   const t=tourActuel,n=t+1;
+  updateGameConnectionStatus();
   const {R,D,mode:m,N}=cfg;
   const isHowell=['classique','heredia','interwoven'].includes(m);
 
@@ -3302,7 +3342,7 @@ function render(){
   let donnes=[];
   let mySens=null;
   if(m==='interwoven'){
-    const pos=cfg.competition&&donnesData.competition===true&&cfg.itinerary?.[t];
+    const pos=cfg.competition&&(donnesData.competition===true||gameDataUnavailable)&&cfg.itinerary?.[t];
     if(!pos)return;
     document.getElementById('d-label-table').textContent='Table';
     document.getElementById('d-label-sens').textContent='Sens';
@@ -3382,7 +3422,7 @@ function render(){
       const eoColor=isEoMine?'#4ade80':'#f87171';
       const noteText=cfg.competition?formatSeatNote(info,seatForRound(cfg,mySens,t)):formatChipNote(info,nsColor,eoColor);
        const noteHtml=noteText?`<div class="chip-note">${noteText}</div>`:'';
-      const clicAttr=hasValidGhToken()?`onclick="openVisu(${d})" style="cursor:pointer;"`:'';
+      const clicAttr=hasValidGhToken()&&!gameDataUnavailable?`onclick="openVisu(${d})" style="cursor:pointer;"`:'';
       div.innerHTML=`
         <div class="chip-num" ${clicAttr}>${d}</div>
         <div class="chip-info">
@@ -3395,7 +3435,7 @@ function render(){
       c.className='chip';
       c.style.opacity=chipsOpacity;
       c.textContent=d;
-      if(hasValidGhToken()){
+      if(hasValidGhToken()&&!gameDataUnavailable){
         c.style.cursor='pointer';
         c.onclick=()=>openVisu(d);
       }
@@ -3419,6 +3459,23 @@ function render(){
 }
 
 let _rafPending=false,sessionSaveTimer=null;
+let gameDataUnavailable=false,gameStateSaved=true,resumeRead=null;
+function updateGameConnectionStatus(){
+  const el=document.getElementById('game-network-status'),retry=document.getElementById('game-network-retry');
+  if(!el||!retry)return;
+  const offline=navigator.onLine===false,missing=gameDataUnavailable;
+  el.hidden=!offline&&!missing&&gameStateSaved;
+  el.textContent=!gameStateSaved?'Dernier tour non sauvegardé sur cet appareil.':missing?(resumeRead?'Rechargement des donnes… Le mouvement reste disponible.':(offline?'Hors connexion':'Donnes non rechargées')+' — le mouvement reste disponible. Réessayez au retour de la connexion.'):offline?'Hors connexion — le mouvement reste disponible.':'';
+  retry.hidden=!missing||offline||!!resumeRead;
+}
+function prepareActiveGamePbn(force=false){
+  const fname=window._donnesFichier,entry=activeGameSession(fname);
+  if(!entry||entry.pbn||navigator.onLine===false||(!force&&entry.prefetchAt&&Date.now()-entry.prefetchAt<15000))return;
+  entry.prefetchAt=Date.now();
+  void prefetchSessionPbn(fname,true).then(deals=>{
+    if(deals&&activeGameSession(fname)===entry&&window._donnesFichier===fname&&donnesData===entry.data)window.MVTLeveesJ63Prefetch?.(fname,deals,entry.data);
+  }).catch(()=>{});
+}
 function scheduleSessionSave(){
   if(sessionSaveTimer!==null)return;
   sessionSaveTimer=setTimeout(()=>{sessionSaveTimer=null;saveState();},0);
@@ -3431,7 +3488,9 @@ function go(d){
   const next=Math.max(0,Math.min(cfg.R-1,tourActuel+d));
   if(next===tourActuel) return;
   tourActuel=next;
-  scheduleSessionSave();
+  // Enregistrer le dernier tour avant de rendre l'écran ou de suspendre l'onglet.
+  cancelSessionSave();saveState();
+  prepareActiveGamePbn();
   if(!_rafPending){
     _rafPending=true;
     const perf=globalThis.MVTPerf?.begin('Changement de tour');
@@ -3441,6 +3500,7 @@ function go(d){
 
 function reset(){
   cancelSessionSave();
+  forgetActiveGameSession();gameDataUnavailable=false;resumeRead=null;
   localStorage.removeItem('bridge_state');
   navHistory=[];
   donnesData={};
@@ -3463,9 +3523,11 @@ function saveState(){
     localStorage.setItem('bridge_state', JSON.stringify({
       cfg, sim, tourActuel, mode, sens,
       donnesFichier: window._donnesFichier||null,
+      scope: window._donnesFichier&&hasValidGhToken()?getGhContext().owner+'/'+getGhContext().repo:null,
       ts: Date.now()
     }));
-  }catch(e){}
+    gameStateSaved=true;
+  }catch(e){gameStateSaved=false;}
 }
 
 function loadState(){
@@ -3476,39 +3538,84 @@ function loadState(){
     // Refuser une sauvegarde partielle ou corrompue avant de restaurer un mouvement.
     if(!s||!s.cfg||typeof s.cfg!=='object'||!Number.isFinite(s.ts)||!Number.isInteger(s.cfg.R)||s.cfg.R<1||!Number.isInteger(s.tourActuel)||s.tourActuel<0||s.tourActuel>=s.cfg.R||typeof s.mode!=='string'){localStorage.removeItem('bridge_state');return null;}
     // Expire après 24h
-    if(Date.now()-s.ts > 24*3600*1000 || (isRestrictedGhToken() && s.donnesFichier && !restrictedSessionFile(s.donnesFichier))){ localStorage.removeItem('bridge_state'); return null; }
+    if(Date.now()-s.ts > 24*3600*1000 || (isRestrictedGhToken() && s.donnesFichier && !restrictedSessionFile(s.donnesFichier)) || (s.donnesFichier&&s.scope&&typeof getGhContext==='function'&&s.scope!==getGhContext().owner+'/'+getGhContext().repo)){ localStorage.removeItem('bridge_state'); return null; }
     return s;
   }catch(e){ return null; }
 }
 
 function clearResume(){
   cancelSessionSave();
+  forgetActiveGameSession();gameDataUnavailable=false;resumeRead=null;
   localStorage.removeItem('bridge_state');
   document.getElementById('s-tournoi-resume').style.display='none';
 }
 
+function validResumeMovement(s){
+  const c=s?.cfg,m=s?.mode;
+  if(!c||!['mitchell','saut','guerid','heredia','classique','interwoven'].includes(m)||c.mode!==m||
+     !Number.isInteger(c.N)||c.N<1||c.N>18||!Number.isInteger(c.R)||c.R<1||c.R>36||
+     !Number.isInteger(c.D)||c.D<1||c.D>36)return false;
+  if(m==='interwoven'){
+    return !!s.donnesFichier&&c.competition===true&&Array.isArray(c.itinerary)&&c.itinerary.length===c.R&&c.itinerary.every((p,i)=>
+      p&&p.round===i+1&&typeof p.table==='string'&&/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/.test(p.table)&&['NS','EO'].includes(p.side)&&
+      Array.isArray(p.boards)&&p.boards.length>0&&p.boards.length<=36&&p.boards.every(n=>Number.isInteger(n)&&n>=1&&n<=999)&&new Set(p.boards).size===p.boards.length);
+  }
+  if(m==='heredia'||m==='classique'){
+    const pairs=c.nbPaires||c.N*2,key=m+'_'+pairs+'_'+c.D;
+    return Number.isInteger(c.paireHowell)&&c.paireHowell>=1&&c.paireHowell<=pairs&&!!HOWELL_MOVES[HOWELL_KEY_MAP[key]||key];
+  }
+  const validSim=arr=>Array.isArray(arr)&&arr.length===c.R&&arr.every(p=>p&&Number.isInteger(p.blocIdx)&&p.blocIdx>=0&&p.blocIdx<c.N&&typeof p.tableAffichee==='string'&&/^\d+$/.test(p.tableAffichee)&&Number(p.tableAffichee)>=1&&Number(p.tableAffichee)<=c.N);
+  return ['NS','EO'].includes(c.sens)&&Number.isInteger(c.T)&&c.T>=1&&c.T<=c.N&&validSim(s.sim)&&
+    (!(c.impair&&c.sens==='NS'&&c.relaisLigne==='NS')||validSim(c.phantomSim));
+}
+function attachResumedGameData(fname,data,sha){
+  if(cfg.mode==='interwoven'){
+    if(data.competition!==true)throw new Error('Données incompatibles avec le mouvement enregistré.');
+    if(cfg.interwovenStart){cfg.itinerary=interwoven22FromStart(cfg.T,cfg.sens,data).itinerary;saveState();}
+  }
+  donnesData=data;window._donnesFichier=fname;
+  if(data.competition===true)cfg.competition=true;
+  recordSessionRevision(fname,sha,data);
+  rememberActiveGameSession(fname,data,sha);
+  gameDataUnavailable=false;
+}
+async function retryResumeSession(){
+  const fname=window._donnesFichier;
+  if(!gameDataUnavailable||!fname||!hasValidGhToken()||navigator.onLine===false||!document.getElementById('s-jeu').classList.contains('active'))return;
+  if(isRestrictedGhToken()&&!restrictedSessionFile(fname))return;
+  if(resumeRead?.cfg===cfg&&resumeRead.fname===fname)return;
+  const job={fname,cfg,token:getToken()};resumeRead=job;updateGameConnectionStatus();
+  const current=()=>resumeRead===job&&cfg===job.cfg&&window._donnesFichier===fname&&getToken()===job.token&&hasValidGhToken()&&document.getElementById('s-jeu').classList.contains('active');
+  try{
+    const {data,sha}=await readSessionJson(fname);
+    if(!current())return;
+    attachResumedGameData(fname,data,sha);
+    prepareActiveGamePbn(true);
+  }catch(e){if(current()){gameDataUnavailable=true;toast('Le mouvement reste disponible. Donnes non rechargées.','error');}}
+  finally{
+    if(current()){resumeRead=null;render();}
+    else if(resumeRead===job)resumeRead=null;
+  }
+}
 async function resumeTournoi(){
+  if(!hasValidGhToken())return;
   const s=loadState();
-  if(!s) return;
-  if(s.cfg?.mode==='interwoven'&&(!s.donnesFichier||!s.cfg.competition||!Array.isArray(s.cfg.itinerary)))return;
-  cancelTournoiRefresh(); // stopper tout chargement en cours
-  cfg=s.cfg; sim=s.sim; tourActuel=s.tourActuel; mode=s.mode; sens=s.sens||'NS'; relaisLigne=s.cfg.relaisLigne||'EO';
-  navHistory=[];
-  goTo('s-jeu');
-  // Recharger les donnes si un fichier était chargé
-  if(s.donnesFichier){
-    const ok=await chargerTournoi(s.donnesFichier, s.donnesFichier, true);
-    if(!document.getElementById('s-jeu').classList.contains('active')||!hasValidGhToken())return;
-    if(!ok){toast('Séance non rechargée : vérifie la connexion puis réessaie de reprendre.','error');goTo('s-tournoi');return;}
-    if(donnesData.competition===true)cfg.competition=true;
+  if(!s)return;
+  if(!validResumeMovement(s)||(s.donnesFichier&&!isSessionFile(s.donnesFichier))){clearResume();toast('Mouvement sauvegardé invalide. Recommencez.','error');return;}
+  cancelTournoiRefresh();
+  resumeRead=null;
+  const retained=s.donnesFichier?activeGameSession(s.donnesFichier):null;
+  cfg=s.cfg;sim=s.sim;tourActuel=s.tourActuel;mode=s.mode;sens=s.sens||'NS';relaisLigne=s.cfg.relaisLigne||'EO';
+  navHistory=[];donnesData={};window._donnesFichier=s.donnesFichier||null;
+  gameDataUnavailable=!!s.donnesFichier;
+  gameStateSaved=true;
+  if(retained){
+    // Même onglet : aucun GET n'est nécessaire pour retrouver la séance déjà validée.
+    try{attachResumedGameData(s.donnesFichier,retained.data,retained.sha);}catch(e){gameDataUnavailable=true;forgetActiveGameSession(s.donnesFichier);}
   }
-  if(cfg.mode==='interwoven'&&donnesData.competition!==true){goTo('s-tournoi');return;}
-  // Recalculer également les itinéraires automatiques enregistrés avant la correction.
-  if(cfg.mode==='interwoven'&&cfg.interwovenStart){
-    try{cfg.itinerary=interwoven22FromStart(cfg.T,cfg.sens,donnesData).itinerary;saveState();}
-    catch(e){goTo('s-tournoi');return;}
-  }
-  render();
+  goTo('s-jeu');render();
+  if(gameDataUnavailable)void retryResumeSession();
+  else if(s.donnesFichier)prepareActiveGamePbn(true);
 }
 
 function modeLabel(m){
@@ -3556,6 +3663,13 @@ function noteDeletedSessionFiles(files){
     invalidateSessionDifficulty(jsonName);
     if(/\.json$/i.test(file.name))jsonNames.add(file.name);
   }
+  try{
+    const saved=JSON.parse(localStorage.getItem('bridge_state')||'null');
+    if(saved&&jsonNames.has(saved.donnesFichier)){
+      localStorage.removeItem('bridge_state');
+      const resume=document.getElementById('s-tournoi-resume');if(resume)resume.style.display='none';
+    }
+  }catch(e){}
   const cached=readTournoiCache();
   if(cached){
     cached.tous=cached.tous.filter(f=>!jsonNames.has(f.fname));
@@ -3723,10 +3837,29 @@ function renderTournoiList(list,sub,tous,counts,animate=false){
 setInterval(()=>{if(tournoiActive())void initTournoi();},30000);
 document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTournoi();});
 // Au retour du réseau, relancer uniquement les lectures, jamais une écriture.
-if(typeof window!=='undefined'&&typeof window.addEventListener==='function')window.addEventListener('online',()=>{
-  if(tournoiActive())void initTournoi();
-  if(typeof gmailMonitorActive==='function'&&gmailMonitorActive())void refreshGmailImport();
-});
+let onlineAuthRetry=null;
+if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+  window.addEventListener('offline',()=>{if(document.getElementById('s-jeu')?.classList.contains('active'))updateGameConnectionStatus();});
+  window.addEventListener('online',()=>{
+    if(tournoiActive())void initTournoi();
+    if(document.getElementById('s-jeu')?.classList.contains('active')){
+      updateGameConnectionStatus();
+      if(gameDataUnavailable)void retryResumeSession();else prepareActiveGamePbn(true);
+    }
+    // Après un démarrage sans réseau, la vérification stricte du token est
+    // relancée au retour du réseau. Aucun écran privé n'est ouvert avant succès.
+    if(!hasValidGhToken()&&hasGhToken()&&!isGhTokenBad()&&!onlineAuthRetry){
+      onlineAuthRetry=validateStoredGhToken().then(ok=>{if(ok)void initTournoi();}).finally(()=>{onlineAuthRetry=null;});
+    }
+    if(typeof gmailMonitorActive==='function'&&gmailMonitorActive())void refreshGmailImport();
+  });
+  window.addEventListener('storage',e=>{
+    if(e.key==='gh_token'||e.key==='gh_token_bad'&&e.newValue==='1'||
+      e.key==='gh_token_scope'&&e.newValue!==null&&e.oldValue!==e.newValue&&(e.oldValue!==null||activeGameSnapshot&&activeGameSnapshot.scope!==getGhContext().owner+'/'+e.newValue)||e.key===null){
+      clearPrivateSessionData();syncHomeToAccess();
+    }
+  });
+}
 
 async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
   if(isRestrictedGhToken()&&!restrictedSessionFile(fichier))return;
@@ -3742,10 +3875,10 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
     donnesData=data;
     window._donnesFichier=fichier;
     recordSessionRevision(fichier,sha,data);
-    // Une seule lecture du PBN, partagée avec le visualiseur ; préparer aussi les entames.
-    void prefetchSessionPbn(fichier).then(deals=>{
-      if(deals&&window._donnesFichier===fichier&&donnesData===data)window.MVTLeveesJ63Prefetch?.(fichier,deals,data);
-    }).catch(()=>{});
+    rememberActiveGameSession(fichier,data,sha);
+    gameDataUnavailable=false;
+    // Le PBN de la séance entière contient déjà les donnes de tous les tours.
+    prepareActiveGamePbn(true);
     if(!silencieux){
       const sub=document.getElementById('tournoi-sub');
       sub.textContent='✓ '+Object.keys(donnesData).filter(k=>!isNaN(parseInt(k))).length+' donnes chargées';
@@ -6856,7 +6989,7 @@ function clearPrivateSessionData(){
   try{cancelMobileNoteScroll();}catch(e){}
   const tokenInput=document.getElementById('modal-token-input');if(tokenInput){delete tokenInput.dataset.full;tokenInput.value='';}
   const genTokenInput=document.getElementById('gen-token-input');if(genTokenInput)genTokenInput.value='';
-  try{cancelSessionSave();window.MVTLeveesJ63ClearCache?.();}catch(e){}
+  try{cancelSessionSave();forgetActiveGameSession();gameDataUnavailable=false;resumeRead=null;window.MVTLeveesJ63ClearCache?.();}catch(e){}
   visuSessionRows={};
   try{cancelSessionOpen();}catch(e){}
   try{deleteListGeneration++;}catch(e){}
@@ -6880,7 +7013,7 @@ function clearPrivateSessionData(){
   // ou invalidation du token, rien de précédemment affiché ne reste récupérable
   // simplement en réaffichant un écran via les DevTools.
   const emptyHtmlIds=[
-    'tournoi-list','delete-list','liste-donnes-chips','visu-content',
+    'tournoi-list','delete-list','liste-donnes-chips','visu-content','d-donnes',
     'gen-preview','events-list','gmail-import-times'
   ];
   emptyHtmlIds.forEach(id=>{ const el=document.getElementById(id); if(el) el.innerHTML=''; });
@@ -7019,15 +7152,33 @@ const pbnCacheMeta=new Map(),pendingPbnReads=new Map();
 function invalidateSessionPbn(fname){
   const key='gh:'+fname.replace(/\.json$/i,'.pbn');
   delete _visuCache[key];pbnCacheMeta.delete(key);pendingPbnReads.delete(key);
+  if(typeof forgetActiveGamePbn==='function')forgetActiveGamePbn(fname);
 }
-function readSessionPbn(fname){
+function retainActiveGamePbn(fname,deals){
+  const entry=activeGameSession(fname),path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,meta=pbnCacheMeta.get(key);
+  if(!entry)throw new Error('Séance modifiée. Reprenez le mouvement pour recharger les donnes.');
+  if(meta?.sha&&meta.token===getToken()&&_visuCache[key]===deals&&(!currentSessionVersion(path)||currentSessionVersion(path)===meta.sha))
+    entry.pbn={deals,meta};
+  return deals;
+}
+function readSessionPbn(fname,retain=false){
   const path=fname.replace(/\.json$/i,'.pbn'),key='gh:'+path,token=getToken();
   if(!hasValidGhToken())return Promise.reject(new Error('Accès arbitre requis.'));
-  const sha=currentSessionVersion(path),meta=pbnCacheMeta.get(key);
-  if(_visuCache[key]&&meta?.token===token&&(sha?sha===meta.sha:Date.now()-meta.at<=120000)){globalThis.MVTPerf?.cache('PBN','hit');return Promise.resolve(_visuCache[key]);}
+  const sha=currentSessionVersion(path),meta=pbnCacheMeta.get(key),active=retain?activeGameSession(fname):null;
+  if(retain&&!active)return Promise.reject(new Error('Séance modifiée. Reprenez le mouvement pour recharger les donnes.'));
+  // Une séance déjà authentifiée conserve son PBN pendant le jeu, même après
+  // expiration du TTL de la liste. Une version différente CONFIRMÉE l'invalide.
+  if(active?.pbn&&(!sha||sha===active.pbn.meta.sha)){
+    _visuCache[key]=active.pbn.deals;pbnCacheMeta.set(key,active.pbn.meta);
+    globalThis.MVTPerf?.cache('PBN','hit');return Promise.resolve(active.pbn.deals);
+  }
+  if(active?.pbn&&sha!==active.pbn.meta.sha)active.pbn=null;
+  if(_visuCache[key]&&meta?.token===token&&(sha?sha===meta.sha:((!!active&&!!meta.sha)||Date.now()-meta.at<=120000))){
+    globalThis.MVTPerf?.cache('PBN','hit');return Promise.resolve(retain?retainActiveGamePbn(fname,_visuCache[key]):_visuCache[key]);
+  }
   if(_visuCache[key])invalidateSessionPbn(fname);
   const pending=pendingPbnReads.get(key);
-  if(pending&&pending.token===token){globalThis.MVTPerf?.cache('PBN','shared');return pending.promise;}
+  if(pending&&pending.token===token){globalThis.MVTPerf?.cache('PBN','shared');return retain?pending.promise.then(deals=>retainActiveGamePbn(fname,deals)):pending.promise;}
   globalThis.MVTPerf?.cache('PBN','miss');
   const entry={token,sha,promise:null};
   entry.promise=(async()=>{
@@ -7053,13 +7204,13 @@ function readSessionPbn(fname){
     }
   })().finally(()=>{if(pendingPbnReads.get(key)===entry)pendingPbnReads.delete(key);});
   pendingPbnReads.set(key,entry);
-  return entry.promise;
+  return retain?entry.promise.then(deals=>retainActiveGamePbn(fname,deals)):entry.promise;
 }
-function prefetchSessionPbn(fname){
+function prefetchSessionPbn(fname,retain=false){
   void prefetchSessionDifficulty(fname);
-  const path=difficultyName(fname),key='gh:'+path,meta=pbnCacheMeta.get(key),sha=currentSessionVersion(path);
-  if(meta&&((sha&&meta.sha!==sha)||(!sha&&Date.now()-meta.at>120000)))invalidateSessionPbn(fname);
-  return readSessionPbn(fname).catch(()=>null);
+  // readSessionPbn applique déjà les règles de révision/TTL et conserve le
+  // PBN épinglé de la séance active tant qu'aucune révision contraire n'est connue.
+  return readSessionPbn(fname,retain).catch(()=>null);
 }
 let par63Cache=null, par63Generation=0;
 /* V77 — cache privé de difficulté, partagé par toute la séance. */
@@ -7244,6 +7395,7 @@ function resetVisuScroll(){
   window.scrollTo(0,0);
 }
 async function openVisu(boardNum) {
+  if(typeof gameDataUnavailable!=='undefined'&&gameDataUnavailable&&document.getElementById('s-jeu').classList.contains('active'))return;
   const perf=globalThis.MVTPerf?.begin('Ouverture visualiseur');
   if(!document.getElementById('s-visu').classList.contains('active')){
     visuOpenedFromGame=document.getElementById('s-jeu').classList.contains('active');
@@ -7274,7 +7426,7 @@ async function openVisu(boardNum) {
       // Cas normal : PBN privé lu via l'API GitHub authentifiée.
       const key='gh:'+fname.replace(/\.json$/i,'.pbn');
       if(!_visuCache[key])document.getElementById('visu-content').innerHTML = '<div class="mvt-skeleton" aria-hidden="true"><span></span><span></span></div><div style="color:var(--text2);text-align:center;padding:1rem;" role="status">Chargement des donnes…</div>';
-      const deals=await readSessionPbn(fname);
+      const deals=await readSessionPbn(fname,visuOpenedFromGame);
       if(!isCurrent())return;
       visuDeals=deals;
     } else if(pbnFile) {
