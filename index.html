@@ -3554,17 +3554,17 @@ function validResumeMovement(s){
   const c=s?.cfg,m=s?.mode;
   if(!c||!['mitchell','saut','guerid','heredia','classique','interwoven'].includes(m)||c.mode!==m||
      !Number.isInteger(c.N)||c.N<1||c.N>18||!Number.isInteger(c.R)||c.R<1||c.R>36||
-     !Number.isInteger(c.D)||c.D<1||c.D>36)return false;
+     !Number.isInteger(c.D)||c.D<1||c.D>MAX_SESSION_BOARDS)return false;
   if(m==='interwoven'){
     return !!s.donnesFichier&&c.competition===true&&Array.isArray(c.itinerary)&&c.itinerary.length===c.R&&c.itinerary.every((p,i)=>
       p&&p.round===i+1&&typeof p.table==='string'&&/^[A-Za-z0-9][A-Za-z0-9 -]{0,11}$/.test(p.table)&&['NS','EO'].includes(p.side)&&
-      Array.isArray(p.boards)&&p.boards.length>0&&p.boards.length<=36&&p.boards.every(n=>Number.isInteger(n)&&n>=1&&n<=999)&&new Set(p.boards).size===p.boards.length);
+      Array.isArray(p.boards)&&p.boards.length>0&&p.boards.length<=MAX_SESSION_BOARDS&&p.boards.every(n=>Number.isInteger(n)&&n>=1&&n<=999)&&new Set(p.boards).size===p.boards.length);
   }
   if(m==='heredia'||m==='classique'){
     const pairs=c.nbPaires||c.N*2,key=m+'_'+pairs+'_'+c.D;
     return Number.isInteger(c.paireHowell)&&c.paireHowell>=1&&c.paireHowell<=pairs&&!!HOWELL_MOVES[HOWELL_KEY_MAP[key]||key];
   }
-  const validSim=arr=>Array.isArray(arr)&&arr.length===c.R&&arr.every(p=>p&&Number.isInteger(p.blocIdx)&&p.blocIdx>=0&&p.blocIdx<c.N&&typeof p.tableAffichee==='string'&&/^\d+$/.test(p.tableAffichee)&&Number(p.tableAffichee)>=1&&Number(p.tableAffichee)<=c.N);
+  const validSim=arr=>Array.isArray(arr)&&arr.length===c.R&&arr.every(p=>p&&Number.isInteger(p.blocIdx)&&p.blocIdx>=0&&p.blocIdx<c.N&&(typeof p.tableAffichee==='string'||Number.isInteger(p.tableAffichee))&&/^\d+$/.test(String(p.tableAffichee))&&Number(p.tableAffichee)>=1&&Number(p.tableAffichee)<=c.N);
   return ['NS','EO'].includes(c.sens)&&Number.isInteger(c.T)&&c.T>=1&&c.T<=c.N&&validSim(s.sim)&&
     (!(c.impair&&c.sens==='NS'&&c.relaisLigne==='NS')||validSim(c.phantomSim));
 }
@@ -3606,6 +3606,11 @@ async function resumeTournoi(){
   resumeRead=null;
   const retained=s.donnesFichier?activeGameSession(s.donnesFichier):null;
   cfg=s.cfg;sim=s.sim;tourActuel=s.tourActuel;mode=s.mode;sens=s.sens||'NS';relaisLigne=s.cfg.relaisLigne||'EO';
+  // Les anciennes sauvegardes peuvent avoir sérialisé le numéro de table en nombre.
+  if(['mitchell','saut','guerid'].includes(mode)){
+    const normalize=arr=>arr.map(p=>({...p,tableAffichee:String(Number(p.tableAffichee))}));
+    sim=normalize(sim);if(Array.isArray(cfg.phantomSim))cfg.phantomSim=normalize(cfg.phantomSim);
+  }
   navHistory=[];donnesData={};window._donnesFichier=s.donnesFichier||null;
   gameDataUnavailable=!!s.donnesFichier;
   gameStateSaved=true;

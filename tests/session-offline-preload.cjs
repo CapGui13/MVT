@@ -3,6 +3,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const h=fs.readFileSync('index.html','utf8');
 function section(a,b){const i=h.indexOf(a),j=h.indexOf(b,i);assert(i>=0&&j>i);return h.slice(i,j);}
 const tick=()=>new Promise(r=>setImmediate(r));
+const MAX_SESSION_BOARDS=Number(h.match(/const MAX_SESSION_BOARDS\s*=\s*(\d+)/)[1]);
 const F='donnes-nom-fictive.json',P=F.replace('.json','.pbn');
 const json=(ns='3SA')=>({1:{ns},2:{ns:'4P'}});
 const file=(name,sha)=>({type:'file',name,sha});
@@ -24,17 +25,68 @@ function resumeHarness(){
  const storage=new Map([['bridge_state',JSON.stringify(saved)]]),win={_donnesFichier:null,addEventListener(){}};
  const doc={hidden:false,addEventListener(){},getElementById(id){return {classList:{contains:x=>x==='active'&&id===active,remove(){},add(){}},style:{},textContent:'',hidden:true};}};
  const src=section('let _rafPending=false','function modeLabel(');
- const make=new Function('window','document','localStorage','navigator','getToken','hasValidGhToken','isRestrictedGhToken','restrictedSessionFile','isSessionFile','getGhContext','activeGameSession','rememberActiveGameSession','forgetActiveGameSession','recordSessionRevision','prefetchSessionPbn','readSessionJson','cancelTournoiRefresh','goTo','initTournoi','toast','requestAnimationFrame','render','appScreens',
+ const make=new Function('window','document','localStorage','navigator','getToken','hasValidGhToken','isRestrictedGhToken','restrictedSessionFile','isSessionFile','getGhContext','activeGameSession','rememberActiveGameSession','forgetActiveGameSession','recordSessionRevision','prefetchSessionPbn','readSessionJson','cancelTournoiRefresh','goTo','initTournoi','toast','requestAnimationFrame','render','appScreens','MAX_SESSION_BOARDS',
   "let cfg={},sim=[],tourActuel=0,mode='mitchell',sens='NS',relaisLigne='EO',navHistory=[],donnesData={};"+src+
   '\nreturn {resumeTournoi,retryResumeSession,go,reset,clearResume,loadState,inspect:()=>({tourActuel,unavailable:gameDataUnavailable,donnesData,fname:window._donnesFichier,loading:!!resumeRead})};');
  const api=make(win,doc,{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
   {get onLine(){return online}},()=>token,()=>allowed,()=>false,()=>true,()=>true,()=>({owner:'synthetic',repo:scope}),
   f=>retained?.fname===f?retained:null,(fname,data,sha)=>{retained={fname,data,sha,pbn:{deals:[1]}};return retained;},()=>{retained=null;},
   ()=>{},()=>Promise.resolve(null),fname=>new Promise((resolve,reject)=>reads.push({fname,resolve,reject})),()=>{},
-  x=>{nav.push(x);active=x;},()=>{},x=>toasts.push(x),cb=>cb(),()=>renders.push('render'),['s-tournoi','s-jeu']);
+  x=>{nav.push(x);active=x;},()=>{},x=>toasts.push(x),cb=>cb(),()=>renders.push('render'),['s-tournoi','s-jeu'],MAX_SESSION_BOARDS);
  return {api,reads,nav,renders,toasts,storage,win,saved,setActive:v=>active=v,setOnline:v=>online=v,setAllowed:v=>allowed=v,setScope:v=>scope=v,setRetained:v=>retained=v};
 }
 (async()=>{
+
+ // Vérifier le garde contre le catalogue et les fonctions de génération réels,
+ // et non une liste de valeurs reconstituées. Toute combinaison affichable et
+ // chaque position doivent rester reprenables après l'ajout du garde.
+ function verifyMovements(){
+  const source=section('const DB=','const MOUV_LABEL')+section('const HOWELL_MOVES','function readInterwovenFile')+
+   section('function tToSlot','function start()')+section('function validResumeMovement','function attachResumedGameData');
+  const get=new Function('MAX_SESSION_BOARDS',source+'\nreturn {DB,DB_HOWELL,buildSim,buildPhantomSchedule,interwoven22FromStart,parseInterwovenPlan,validResumeMovement};');
+  const actual=get(MAX_SESSION_BOARDS);let configs=0,positions=0;
+  function verify(c,sim,fname=null){
+   configs++;for(let t=0;t<c.R;t++){
+    positions++;assert(actual.validResumeMovement({cfg:c,mode:c.mode,sim,donnesFichier:fname,tourActuel:t}),
+      'Mouvement généré mais rejeté : '+JSON.stringify(c)+' tour '+t);
+   }
+  }
+  for(const [p,N,m,R,D] of actual.DB){
+   const mode=m==='simple'?'mitchell':m;
+   for(let T=1;T<=N;T++)for(const sens of ['NS','EO'])for(const relaisLigne of (p%2?['NS','EO']:['EO'])){
+    const impair=p%2!==0,phantomSim=impair&&sens==='NS'&&relaisLigne==='NS'?actual.buildPhantomSchedule(N,R,mode):null;
+    const cfg={T,N,R,D,sens,mode,relaisLigne,impair,phantomSim};
+    verify(cfg,actual.buildSim(T,N,R,mode,sens));
+   }
+  }
+  for(const [p,N,mode,R,D] of actual.DB_HOWELL)for(let paireHowell=1;paireHowell<=p;paireHowell++)
+   verify({N,R,D,mode,paireHowell,nbPaires:p,seats:{NS:'N',EO:'E'}},[]);
+  const data={competition:true};for(let x=1;x<=MAX_SESSION_BOARDS;x++)data[x]={};
+  for(let T=1;T<=12;T++)for(const sens of ['NS','EO'])
+   verify({T,N:12,R:11,D:2,mode:'interwoven',sens,nbPaires:24,competition:true,itinerary:actual.interwoven22FromStart(T,sens,data).itinerary},[],F);
+  // 39 donnes dans un tour et une dans l'autre sont acceptées par
+  // parseInterwovenPlan; le garde doit conserver ces deux sens extrêmes.
+  for(const raw of ['1;A1;NS;1-36 37-39\n2;B2;EO;40','1;A1;NS;1\n2;B2;EO;2-37 38-40','1;A1;NS;1-20\n2;B2;EO;21-40']){
+   const itinerary=actual.parseInterwovenPlan(raw,101,data);
+   verify({N:12,R:itinerary.length,D:itinerary[0].boards.length,mode:'interwoven',paireHowell:101,nbPaires:24,competition:true,itinerary},[],F);
+  }
+  // Normal sessions are capped at 40 boards. The parser can also consume an
+  // externally supplied JSON containing another board, so explicitly verify
+  // a 40-board first round and distinguish it from an invalid 41-board count.
+  const extended={...data,[MAX_SESSION_BOARDS+1]:{}};
+  const maximumItinerary=actual.parseInterwovenPlan('1;A1;NS;1-36 37-40\n2;B2;EO;41',101,extended);
+  const maximum={N:12,R:2,D:MAX_SESSION_BOARDS,mode:'interwoven',competition:true,itinerary:maximumItinerary};
+  verify(maximum,[],F);
+  assert(!actual.validResumeMovement({cfg:{...maximum,D:MAX_SESSION_BOARDS+1},mode:'interwoven',donnesFichier:F}));
+  // A legacy numeric table is readable; invalid table or block isn't.
+  const cfg={T:1,N:5,R:5,D:3,sens:'NS',mode:'mitchell',impair:false};
+  const sim=actual.buildSim(1,5,5,'mitchell','NS').map(p=>({...p,tableAffichee:Number(p.tableAffichee)}));
+  verify(cfg,sim);assert(!actual.validResumeMovement({cfg,mode:'mitchell',sim:sim.map((p,i)=>i===0?{...p,blocIdx:5}:p)}));
+  assert(!actual.validResumeMovement({cfg,mode:'mitchell',sim:sim.map((p,i)=>i===0?{...p,tableAffichee:0}:p)}));
+  console.log('PASS resume guard: '+configs+' movement configurations, '+positions+' positions, max '+MAX_SESSION_BOARDS+' boards and legacy table numbers');
+ }
+ verifyMovements();
+
  // An active, authenticated game has already downloaded the whole PBN.
  const c=cacheHarness(),a=c.api;
  a.rememberSessionDirectory(inv('json-a','pbn-a'));a.rememberActiveGameSession(F,json(),'json-a');
