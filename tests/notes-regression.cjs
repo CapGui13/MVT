@@ -292,7 +292,7 @@ const pressStart=html.indexOf('function installMvtPressFeedback(');
 const pressEnd=html.indexOf('installMvtPressFeedback(document,window);',pressStart);
 assert.ok(pressStart>=0&&pressEnd>pressStart);
 const handlers={},winHandlers={};let scheduled=null;
-const createControl=()=>{const set=new Set();return {set,classList:{add:k=>set.add(k),remove:k=>set.delete(k)},matches:()=>false};};
+const createControl=()=>{const set=new Set();return {set,classList:{add:k=>set.add(k),remove:k=>set.delete(k),contains:k=>set.has(k)},matches:()=>false};};
 const parent=createControl(),child=createControl(),root=createControl();
 const doc={documentElement:root,addEventListener:(name,fn)=>handlers[name]=fn};
 const win={PointerEvent:function(){},addEventListener:(name,fn)=>winHandlers[name]=fn,setTimeout:fn=>{scheduled=fn;return 1;},clearTimeout:()=>{scheduled=null;}};
@@ -305,6 +305,15 @@ handlers.pointermove(event(child,{clientY:20}));assert.ok(!child.set.has('mvt-pr
 handlers.pointerdown(event(child));handlers.pointercancel(event(child));assert.ok(!child.set.has('mvt-pressed'));
 handlers.pointerdown(event(parent));handlers.scroll();assert.ok(!parent.set.has('mvt-pressed'));
 handlers.click(event(child,{detail:0,isTrusted:true}));assert.ok(child.set.has('mvt-pressed'));winHandlers.blur();assert.ok(!child.set.has('mvt-pressed'));
+// Classic V15 keeps only gentle touch feedback; FFB keeps the original response.
+root.set.add('mvt-theme-classic-v15');
+handlers.pointerdown(event(parent,{pointerType:'mouse'}));assert.ok(!parent.set.has('mvt-pressed'));
+handlers.pointerdown(event(child,{pointerType:'touch'}));assert.ok(child.set.has('mvt-pressed'));
+handlers.pointerup(event(child));assert.ok(!child.set.has('mvt-pressed'));
+handlers.pointerdown(event(child,{pointerType:'touch'}));handlers.lostpointercapture(event(child));assert.ok(!child.set.has('mvt-pressed'));
+handlers.click(event(child,{detail:0,isTrusted:true}));assert.ok(!child.set.has('mvt-pressed'));
+root.set.delete('mvt-theme-classic-v15');
+handlers.click(event(child,{detail:0,isTrusted:true}));assert.ok(child.set.has('mvt-pressed'));scheduled();
 console.log('MVT press feedback: pointer, touch, scroll, cancellation and keyboard passed.');
 
 // Professional loading UI: reuse unchanged rows and isolate pending PBN reads.
