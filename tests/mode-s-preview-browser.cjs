@@ -34,7 +34,7 @@ const pbn='[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "N:AKQJ.T98.765
  const list=async p=>await p.locator('#tournoi-list [data-fname]').evaluateAll(nodes=>nodes.map(n=>n.dataset.fname).sort());
  const actualStorage=async p=>p.evaluate(()=>Object.fromEntries(['gh_token','gh_token_scope','gh_token_verified_value','gh_token_bad','bridge_state','bridge_tournoi_list','mvt_theme_mode','mvt_s_large_text','mvt_offline_epoch_v1','mvt_perf_enabled_v1'].map(k=>[k,localStorage.getItem(k)])));
  const modeButton=p=>p.locator('.screen.active .mvt-preview-mode');
- async function checkFooter(p,mode){const f=p.locator('.screen.active .mvt-app-version-row');assert.equal(await f.locator('.mvt-loaded-version').textContent(),'Version 2027.01.01 · r9');assert.equal(await f.locator('.mvt-safe-area-info').count(),0);assert(await f.getByText('Actualiser MVT',{exact:true}).isVisible());if(mode){assert(await modeButton(p).isVisible());assert.equal(await modeButton(p).textContent(),mode);}else assert.equal(await modeButton(p).isVisible(),false);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
+ async function checkFooter(p,mode){const f=p.locator('.screen.active .mvt-app-version-row');assert.equal(await f.locator('.mvt-loaded-version').textContent(),'Version 2027.01.01 · r10');assert.equal(await f.locator('.mvt-safe-area-info').count(),0);assert(await f.getByText('Actualiser MVT',{exact:true}).isVisible());if(mode){assert(await modeButton(p).isVisible());assert.equal(await modeButton(p).textContent(),mode);}else assert.equal(await modeButton(p).isVisible(),false);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);}
  try{
  for(const width of pwa?[375]:[320,375,1280]){
   const {ctx,p}=await setup(width);await p.goto(url);await p.waitForFunction(()=>hasAdminGhToken()&&offlineSyncResult?.available===4&&!offlineSyncJob,null,{timeout:25000});assert.deepEqual(await list(p),[names.og,names.shared].sort());await checkFooter(p,'Mode S');if(pwa){await p.evaluate(()=>navigator.serviceWorker.ready);if(!await p.evaluate(()=>!!navigator.serviceWorker.controller)){await p.reload();await p.waitForFunction(()=>hasAdminGhToken()&&offlineSyncResult?.available===4&&!offlineSyncJob);}assert(await p.evaluate(()=>!!navigator.serviceWorker.controller));}
@@ -60,7 +60,7 @@ const pbn='[Board "1"]\n[Dealer "N"]\n[Vulnerable "None"]\n[Deal "N:AKQJ.T98.765
   await p.locator('[data-fname="'+names.shared+'"]').click();await p.locator('#s-paires.active').waitFor();
   assert.equal(await p.evaluate(()=>donnesData[1].ns),'4C');
   // No admin write even if an exposed JavaScript handler is called.
-  assert.equal((await p.evaluate(()=>ghUpload('donnes-test.json','{}'))).ok,false);
+  assert.equal((await p.evaluate(()=>ghUpload('donnes-test.json','{}'))).ok,false);assert.equal(await p.evaluate(async()=>{try{await commitSessionRename({token:getToken(),repo:'MVT-S',user:getGhContext().owner,files:[]},'donnes-nom-faux');return false;}catch(e){return /Accès arbitre/.test(e.message);}}),true);
   await p.evaluate(async()=>{try{await readGitHubJSON('https://api.github.com/repos/capgui13/MVT-Private/contents/nope',{method:'PUT'});throw Error('unexpected write');}catch(e){if(!String(e.message).includes('Mode S'))throw e;}});
   await p.evaluate(()=>{cfg={R:8};tourActuel=4;mode='mitchell';saveState();});assert.equal(await p.evaluate(()=>JSON.parse(MVTPreviewStorage.getItem('bridge_state')).tourActuel),4);
   assert.equal((await actualStorage(p)).bridge_state,before.bridge_state);

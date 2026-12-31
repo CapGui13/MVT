@@ -3,13 +3,13 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
 const html=fs.readFileSync('index.html','utf8');
 assert.ok(html.includes("[pbnFile,jsonFile].filter(Boolean).map(f=>`<div>${escapeHtml(f.name)}</div>`).join('')"),'PBN and JSON are displayed in separate blocks, in this order');
 const calls=[];
-let authorized=true,headConflict=false,tree=[],state=null;
+let authorized=true,headConflict=false,tree=[],state=null,admin=true,repo="MVT-Private",online=true;
 const ctx=vm.createContext({
- TextEncoder,getToken:()=>authorized?'token':'',hasValidGhToken:()=>authorized,
- getGhContext:()=>({owner:'owner',repo:'private'}),markGhTokenBad(){authorized=false;},
+ TextEncoder,navigator:{get onLine(){return online;}},getToken:()=>authorized?'token':'',hasValidGhToken:()=>authorized,hasAdminGhToken:()=>authorized&&admin&&online,
+ getGhContext:()=>({owner:'owner',repo}),markGhTokenBad(){authorized=false;},
  ghReadJsonFile:async(path,ref)=>{assert.equal(path,'gmail-import/state.json');assert.equal(ref,'HEAD');if(!state)throw Error('GitHub : erreur 404');return JSON.parse(JSON.stringify(state));},
  fetch:async(url,options)=>{
-   const path=url.split('/repos/owner/private/')[1],body=options.body&&JSON.parse(options.body);
+   const path=url.split('/repos/owner/MVT-Private/')[1],body=options.body&&JSON.parse(options.body);
    calls.push({path,method:options.method,body});
    const respond=(data,status=200)=>({ok:status===200,status,json:async()=>data});
    if(path==='git/ref/heads/main')return respond({object:{sha:'HEAD'}});
@@ -34,7 +34,7 @@ assert.throws(()=>ctx.renamedSessionBase(old,'../escape'));
 assert.throws(()=>ctx.renamedSessionBase(old,'  '));
 assert.throws(()=>ctx.renamedSessionBase(old,'é'.repeat(100)));
 const file=(path,sha)=>({path,sha,type:'blob',mode:'100644'});
-const group={base:old,token:'token',user:'owner',repo:'private',files:[{name:old+'.json',sha:'J'},{name:old+'.pbn',sha:'P'}]};
+const group={base:old,token:'token',user:'owner',repo:'MVT-Private',files:[{name:old+'.json',sha:'J'},{name:old+'.pbn',sha:'P'}]};
 tree=[file(old+'.json','J'),file(old+'.pbn','P')];
 const plan=plain(ctx.sessionRenamePlan(tree,group.files,old,next));
 assert.deepEqual(plan.changes,[{path:old+'.json',mode:'100644',type:'blob',sha:null},{path:next+'.json',mode:'100644',type:'blob',sha:'J'},{path:old+'.pbn',mode:'100644',type:'blob',sha:null},{path:next+'.pbn',mode:'100644',type:'blob',sha:'P'}]);
@@ -55,5 +55,9 @@ assert.throws(()=>ctx.sessionRenamePlan(tree,group.files.slice(0,1),old,next),/c
  calls.length=0;authorized=false;
  await assert.rejects(ctx.commitSessionRename(group,next),/Accès arbitre/);
  assert.equal(calls.length,0);
- console.log('Atomic rename: exact blobs, date, validation, collision, stale version, ledger, no forced update and authorization passed.');
+ authorized=true;admin=false;repo='MVT-S';calls.length=0;
+ await assert.rejects(ctx.commitSessionRename({...group,repo},next),/Accès arbitre/);assert.equal(calls.length,0);
+ admin=true;await assert.rejects(ctx.commitSessionRename({...group,repo},next),/Dépôt modifié/);assert.equal(calls.length,0);
+ repo='MVT-Private';online=false;await assert.rejects(ctx.commitSessionRename(group,next),/Accès arbitre/);assert.equal(calls.length,0);
+ console.log('Atomic rename: exact blobs, date, validation, collision, stale version, ledger, no forced update, admin/S and offline guards passed.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
