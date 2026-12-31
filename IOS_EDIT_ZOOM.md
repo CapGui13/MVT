@@ -23,3 +23,12 @@ caches d'autres apps et relecture hors connexion conservés, aucune
 requête de fichier inchangé. Pas de test physique du zoom Safari ;
 le test navigateur vérifie la condition CSS qui le déclenche.
 Seuls index.html et le SW régénéré sont modifiés en production.
+
+## Réapplication du 31/12, r3
+Le commit 195e5ce6 (19 h 49 Paris) a remplacé index.html et retiré
+le correctif précédent ainsi que le thème Classic V15, sans régénérer
+le manifeste du shell. Le correctif CSS est réappliqué à cet index,
+sans rétablir les modifications graphiques retirées par ce commit. Le numéro de révision apparaît avec la date pour distinguer
+les versions FFB V48. Shell r40 : empreintes recalculées sur cet index.
+La migration est testée depuis la génération r39 réellement cohérente
+et déjà mise en cache, sans perte de données privées ni de préférences.

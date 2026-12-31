@@ -28,6 +28,7 @@ for(const [name,width,height,userAgent,platform,touch,standalone] of phones){con
  const otherFocused=await focus(other);await other.fill('4P');await p.keyboard.press('Enter');assert.equal(await p.evaluate(()=>getDonne(1).eo),'4P');
  const noteId=await p.locator('#note-ns-1').isVisible()?'#note-ns-1':'#mobile-note-ns-1';if(noteId.startsWith('#mobile')){const details=p.locator('#noterow-1 details');if(!await details.getAttribute('open'))await details.locator('summary').click();}
  const note=p.locator(noteId);await note.fill('Test modifié');const noteSize=await note.evaluate(e=>parseFloat(getComputedStyle(e).fontSize));await note.press('Tab');assert.equal(await p.evaluate(()=>getDonne(1).noteNs),'Test modifié');
+ if(dir==='candidate'){assert.equal(await p.locator('meta[name=mvt-app-version]').getAttribute('content'),'2026.12.31-r3-ffb48');assert((await p.locator('.mvt-loaded-version').first().textContent()).includes('· r3'));assert(!await p.evaluate(()=>document.documentElement.classList.contains('mvt-theme-classic-v15')));}
  const viewport=await p.locator('meta[name=viewport]').getAttribute('content');assert.equal(viewport,'width=device-width, initial-scale=1.0');
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
  if(ios&&dir==='candidate'){assert(focused>=16&&otherFocused>=16&&noteSize>=16);assert.equal(await p.evaluate(()=>visualViewport.scale),1);if(name==='SE'&&theme==='classic')await p.screenshot({path:path.resolve(root,'../ios-editor.png')});}
