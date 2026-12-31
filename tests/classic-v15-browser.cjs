@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict'),{chromium}=require('playwright');
-const root=path.resolve(__dirname,'..'),base=path.resolve(root,'../base');
+const root=path.resolve(__dirname,'..'),base=path.resolve(process.env.MVT_VISUAL_REFERENCE||path.resolve(root,'../base'));
 (async()=>{let b;const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0.0.1'),match=u.pathname.match(/^\/(base|candidate)\/(.*)$/);if(!match){res.writeHead(404);res.end();return;}const dir=match[1]==='base'?base:root,file=path.resolve(dir,match[2]||'index.html');if(!file.startsWith(dir+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}res.setHeader('content-type',({'.html':'text/html','.js':'application/javascript','.wasm':'application/wasm','.png':'image/png','.webmanifest':'application/manifest+json'}[path.extname(file)]||'application/octet-stream'));fs.createReadStream(file).pipe(res);});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
 try{b=await chromium.launch({executablePath:process.env.PW_EXECUTABLE,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
@@ -14,7 +14,7 @@ for(const width of [320,375,390,1280]){
  for(const theme of themes){console.log('checking',width,theme);for(const p of pages){await p.evaluate(t=>{openTokenModal();},theme);await p.locator('#mvt-theme-'+(theme==='ffb-dark'?'dark':theme)).click();await p.evaluate(()=>closeTokenModal());}
  for(const [movement,side] of [['guerid','NS'],['saut','EO'],['mitchell','NS']]){for(const p of pages)await setup(p,movement,side);for(let turn=0;turn<3;turn++){if(turn){for(const p of pages){await p.locator('#btn-next').click();await p.waitForFunction(n=>Number(document.getElementById('d-tour').textContent)===n,turn+1);}}
  const x=await snap(a),y=await snap(c);assert.deepEqual(y.text,x.text);assert.deepEqual(y.state,x.state);assert.equal(y.cards,x.cards);assert.equal(y.theme,theme);assert.deepEqual(y.pressed,x.pressed);assert.equal(y.wide,false);
- if(theme!=='classic'){assert.deepEqual(y.rects,x.rects);assert.deepEqual(y.colors,x.colors);}
+ if(theme!=='classic'||process.env.MVT_VISUAL_REFERENCE){assert.deepEqual(y.rects,x.rects);assert.deepEqual(y.colors,x.colors);}
  else {assert.equal(await c.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()),'#000');assert.equal(await c.evaluate(()=>getComputedStyle(document.getElementById('btn-next')).backgroundColor),'rgb(74, 74, 74)');assert.equal(await c.evaluate(()=>getComputedStyle(document.getElementById('prog-circle')).stroke),'rgb(176, 176, 176)');assert.equal(await c.evaluate(()=>document.getElementById('d-sens').dataset.side),side);if(movement==='guerid'&&width===375)assert(await c.evaluate(()=>{let e=document.getElementById('d-mode');return e.scrollHeight<=e.clientHeight+1&&e.clientHeight<30}));}
  count++;}
  for(const p of pages){await p.locator('#btn-prev').click();await p.waitForFunction(()=>document.getElementById('d-tour').textContent==='2');}
