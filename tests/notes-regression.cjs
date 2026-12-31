@@ -583,7 +583,7 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
  const show=new Function('document',html.slice(vStart,vEnd)+'\nreturn showLoadedAppVersion;')({
   querySelector:()=>({content:version}),querySelectorAll:()=>labels,createElement:()=>({style:{}})
  });
- show();for(const label of labels){assert.equal(label.title,version);assert.equal(label.children[0].textContent,'Version '+version.slice(0,10)+' · '+version.match(/-(r\d+)-/)[1]);assert.equal(label.children[1].textContent,'FFB V'+version.split('ffb')[1]);}
+ show();for(const label of labels){assert.equal(label.title,label.children[0].textContent);assert.equal(label.children[0].textContent,'Version '+version.slice(0,10)+' · '+version.match(/-(r\d+)-/)[1]);assert.equal(label.children.length,1);}
  assert.equal(html.split('onclick="forceAppReload();"').length-1,2);
  const start=html.indexOf('function forceAppReload(){'),end=html.indexOf('// Diagnostic discret',start);
  let destination='';
@@ -592,8 +592,8 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
 }
 
 assert.ok(html.includes("if(to!=='s-visu'&&document.documentElement&&document.documentElement.classList.contains('mvt-ios-standalone'))window.scrollTo(0,0);"));
-assert.ok(html.includes("getComputedStyle(document.body).paddingTop"));
-console.log('iOS opening scroll reset and actual padding diagnostic present.');
+assert.ok(!html.includes("mvt-safe-area-info"));
+console.log('iOS opening scroll reset preserved; obsolete display diagnostic removed.');
 
 
 // Competition-only Interwoven import. Synthetic fixtures exercise validation;

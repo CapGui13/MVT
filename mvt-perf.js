@@ -28,7 +28,7 @@
  const recorder=createRecorder(clock,allowed),PREF='mvt_perf_enabled_v1';
  const el=id=>doc.getElementById(id);
  const pref=()=>{try{return root.localStorage.getItem(PREF)==='1';}catch(_){return false;}};
- function savePref(value){try{if(value)root.localStorage.setItem(PREF,'1');else root.localStorage.removeItem(PREF);}catch(_){}}
+ function savePref(value){try{if(root.MVTPreviewS)return;if(value)root.localStorage.setItem(PREF,'1');else root.localStorage.removeItem(PREF);}catch(_){}}
  let originalFetch=null,wrappedFetch=null,navSampled=false,loadPending=false;
  function startup(){
   if(!recorder.running()||navSampled)return;
