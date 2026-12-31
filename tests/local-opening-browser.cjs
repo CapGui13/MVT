@@ -20,7 +20,7 @@ const pbn=boards.map((rs,i)=>{const a=rs.find(r=>r.declarer==='N'&&r.denom==='NT
  await page.locator('#visu-next').click();txt=await wait();assert.match(txt,/PAR — calcul local/);assert.doesNotMatch(txt,/indisponible/);
  const initial=loads.filter(x=>x.endsWith('mvt-opening-worker.js')).length;
  await page.locator('#visu-prev').click();txt=await wait();assert.equal(loads.filter(x=>x.endsWith('mvt-opening-worker.js')).length,initial);
- await setup(true);txt=await wait();assert.match(txt,/Contrats annoncés/);assert.doesNotMatch(txt,/indisponible/);assert.match(await page.locator('#mvt-levees-j63').innerText(),/non calculé localement/);
+ await setup(true);txt=await wait();assert.match(txt,/Contrats annoncés/);assert.doesNotMatch(txt,/indisponible/);assert.match(await page.locator('#mvt-levees-j63').innerText(),/Calcul des levées par couleur sur cet appareil|Chargement du rapport de levées par couleur|calcul local/);
  const select=page.locator('#mvt-opening-analysis select');assert((await select.locator('option').count())>=3);await select.selectOption({index:2});txt=await wait();assert.match(txt,/Contrats annoncés/);assert.doesNotMatch(txt,/indisponible/);
  const referenceRequests=external.filter(x=>x[1].includes('/levees-j75/')).length,referenceWorkers=loads.filter(x=>x.endsWith('mvt-opening-worker.js')).length;
  await page.waitForTimeout(1900);

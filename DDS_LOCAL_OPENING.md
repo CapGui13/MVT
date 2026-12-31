@@ -49,3 +49,5 @@ MVT_OPENING_ORACLE=/tmp/openings.json node tests/local-opening-dds.cjs
 python tests/local-opening-native.py /tmp/openings.json  # endplay 0.5.12
 MVT_OPENING_ORACLE=/tmp/openings.json PW_EXECUTABLE=/path/to/chromium node tests/local-opening-browser.cjs
 ```
+
+**Suite (31/12/2026)** : le nouveau Worker détaillé calcule désormais les levées par couleur et plans J62 frais dans le panneau Compétition lorsqu'un rapport manque. Voir [DDS_LOCAL_DETAIL.md](DDS_LOCAL_DETAIL.md). L'entame locale indépendante et la priorité du rapport publié sont conservées.

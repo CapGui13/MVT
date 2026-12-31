@@ -1569,6 +1569,7 @@ html.mvt-s-large-text #token-modal :is(#mvt-install-info,#mvt-install-panel>p){f
 </dialog>
 <style>#gmail-diagnostic::backdrop{background:rgba(0,0,0,.7)}</style>
 
+<script src="./mvt-session-cache.js?v=1"></script>
 <script>
 let mode='mitchell', sens='NS', relaisLigne='EO', cfg={}, tourActuel=0, sim=[];
 let donnesData={}; // Métadonnée competition et donnes numérotées.
@@ -2149,10 +2150,65 @@ function ghPath(path){
   return String(path||'').split('/').map(encodeURIComponent).join('/');
 }
 
-async function ghReadFileBytes(path,ref='main',onVersion=null){
+let offlineGrant=null,offlinePriorScope=null;
+function offlineAccess(){return navigator.onLine===false&&offlineGrant&&offlineGrant.token===getToken()&&!isGhTokenBad()&&Date.now()-offlineGrant.verified<72*3600000&&offlineGrant.epoch===localStorage.getItem('mvt_offline_epoch_v1');}
+function privateCacheRead(path,sha=null){const {owner,repo}=getGhContext();return window.MVTPrivateCache?.read(owner,repo,getToken(),path,sha)??Promise.resolve(null);}
+function privateCacheWrite(path,sha,value){if(!hasValidGhToken()||navigator.onLine===false||!sha)return Promise.resolve(false);const {owner,repo}=getGhContext();return window.MVTPrivateCache?.write(owner,repo,getToken(),path,sha,value)??Promise.resolve(false);}
+function privateCacheRemove(path){const {owner,repo}=getGhContext();void window.MVTPrivateCache?.remove(owner,repo,getToken(),path);}
+// Derived local DDS reports may be written offline, never to GitHub. They
+// are private bytes too and must bind to BOTH exact source revisions and
+// the position key; no cross-session or cross-scope reuse.
+window.MVTLocalDetailCache=Object.freeze({
+ async get(fname,pbnSha,jsonSha,positionKey){
+   const ctx=await localDetailCacheContext(fname,pbnSha,jsonSha,positionKey);
+   if(!ctx)return null;
+   const hit=await window.MVTPrivateCache?.read(ctx.owner,ctx.repo,ctx.token,ctx.path,ctx.rev);
+   return ctx.valid()&&hit?hit.value:null;
+ },
+ async put(fname,pbnSha,jsonSha,positionKey,value){
+   const ctx=await localDetailCacheContext(fname,pbnSha,jsonSha,positionKey);
+   if(!ctx)return false;
+   return !!(await window.MVTPrivateCache?.write(ctx.owner,ctx.repo,ctx.token,ctx.path,ctx.rev,value))&&ctx.valid();
+ }
+});
+async function localDetailCacheContext(fname,pbnSha,jsonSha,key){
+ if(!hasValidGhToken()||!isSessionFile(fname)||!fname.endsWith('.json')||isRestrictedGhToken()&&!restrictedSessionFile(fname)||! /^[a-f0-9]{40}$/.test(pbnSha||'')||! /^[a-f0-9]{40}$/.test(jsonSha||'')||typeof key!=='string'||!key||key.length>1000)return null;
+ const token=getToken(),{owner,repo}=getGhContext(),rev=pbnSha+'-'+jsonSha,pname=fname.replace(/\.json$/i,'.pbn'),valid=()=>hasValidGhToken()&&getToken()===token&&getGhContext().repo===repo;
+ const listing=readTournoiCache(),knownJson=currentSessionVersion(fname)||listing?.blobs?.[fname],knownPbn=currentSessionVersion(pname)||listing?.pbnBlobs?.[pname];
+ if(knownJson!==jsonSha||knownPbn!==pbnSha)return null;
+ if(!await privateCacheRead(fname,jsonSha)||!await privateCacheRead(pname,pbnSha)||!valid())return null;
+ return {owner,repo,token,path:'local-detail/'+rev+'/'+key,rev,valid};
+}
+async function tryOfflineUnlock(){if(navigator.onLine!==false||!hasGhToken()||isGhTokenBad())return false;
+ const token=getToken(),{owner}=getAppGhContext(),a=await window.MVTPrivateCache?.unlock(owner,token);
+ if(!a||navigator.onLine!==false||getToken()!==token||isGhTokenBad())return false;
+ offlineGrant={...a,token,epoch:localStorage.getItem('mvt_offline_epoch_v1')};
+ if(!offlineAccess())return false;
+ const thisGrant=offlineGrant,expire=()=>{if(offlineGrant===thisGrant&&!offlineAccess()){clearPrivateSessionData(false);syncHomeToAccess();applyTournoiTokenUI();}};
+ setTimeout(expire,Math.max(1,thisGrant.verified+72*3600000-Date.now()+10));
+ updateTokenIndicator();applyTournoiTokenUI();syncHomeToAccess();await initTournoi();return true;
+}
+async function ghReadFileBytes(path,ref='main',onVersion=null,fresh=false){
   const token=(localStorage.getItem('gh_token')||'').trim();
   if(!token || !hasValidGhToken()) throw new Error('Accès arbitre requis.');
   const {owner,repo}=getGhContext();
+  if(!fresh&&navigator.onLine!==false&&ref==='main'&&isSessionFile(path)&&(!isRestrictedGhToken()||restrictedSessionFile(path))){
+    const sha=currentSessionVersion(path);
+    if(sha){const saved=await privateCacheRead(path,sha);
+      if(saved&&getToken()===token&&hasValidGhToken()&&getGhContext().repo===repo&&currentSessionVersion(path)===sha){if(onVersion)onVersion(sha);return new TextEncoder().encode(saved.value);}
+    }
+  }
+  if(navigator.onLine===false){
+    if(fresh||ref!=='main'||!isSessionFile(path)||isRestrictedGhToken()&&!restrictedSessionFile(path))throw Error('Fichier indisponible hors connexion.');
+    const listing=readTournoiCache(),known=/\.pbn$/i.test(path)?listing?.pbnBlobs:listing?.blobs;
+    // A cached record is usable only if the most recent inventory still
+    // names its exact revision. If the inventory is absent, fail closed.
+    if(!known||!known[path])throw Error('Séance non confirmée dans le cache.');
+    const saved=await privateCacheRead(path,known[path]);
+    if(!saved||!hasValidGhToken()||getToken()!==token||getGhContext().repo!==repo)throw Error('Séance non conservée sur cet appareil.');
+    if(onVersion)onVersion(saved.sha);
+    return new TextEncoder().encode(saved.value);
+  }
   const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath(path)}?ref=${encodeURIComponent(ref)}&t=${Date.now()}`;
   const {response:res,data}=await readGitHubJSON(url,{headers:{Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'}});
   if((localStorage.getItem('gh_token')||'').trim()!==token||!hasValidGhToken())throw new Error('Accès arbitre modifié.');
@@ -2165,21 +2221,22 @@ async function ghReadFileBytes(path,ref='main',onVersion=null){
   return Uint8Array.from(bin,c=>c.charCodeAt(0));
 }
 
-async function ghReadTextFile(path,ref='main',onVersion=null){
-  const bytes=await ghReadFileBytes(path,ref,onVersion);
+async function ghReadTextFile(path,ref='main',onVersion=null,fresh=false){
+  const bytes=await ghReadFileBytes(path,ref,onVersion,fresh);
   let text=new TextDecoder('utf-8').decode(bytes);
   if(text.includes('\uFFFD')) text=new TextDecoder('iso-8859-1').decode(bytes);
   return text;
 }
 
-async function ghReadJsonFile(path,ref='main',onVersion=null){
-  return JSON.parse(await ghReadTextFile(path,ref,onVersion));
+async function ghReadJsonFile(path,ref='main',onVersion=null,fresh=false){
+  return JSON.parse(await ghReadTextFile(path,ref,onVersion,fresh));
 }
 
-// Cache privé en mémoire uniquement, identifié par token et SHA de la liste récente.
+// Cache mémoire rapide identifié par token/SHA ; coffre persistant séparé.
 const sessionJsonCache=new Map(),sessionJsonPending=new Map();
 // Read-only GitHub requests: bound both headers and response body.
 async function readGitHubJSON(url,options={},timeoutMs=15000,readBody=true){
+  if(typeof navigator!=='undefined'&&navigator.onLine===false&&options.method&&options.method.toUpperCase()!=='GET')throw Error('Lecture seule hors connexion.');
   const controller=typeof AbortController==='function'?new AbortController():null;
   const read=async()=>{
     const response=await fetch(url,controller?{...options,signal:controller.signal}:options);
@@ -2206,8 +2263,8 @@ function observeSessionVersion(fname,sha){
   while(observedSessionVersions.size>64)observedSessionVersions.delete(observedSessionVersions.keys().next().value);
 }
 let loadedSessionRevision=null;
-// La séance jouée a un instantané en mémoire indépendant du cache de la liste.
-// Jamais de mains, de contrats ou de jeton supplémentaires en stockage persistant.
+// La séance jouée conserve un instantané en mémoire ; copie chiffrée dans le cache
+// local, liée au token déjà existant et utilisable seulement sur autorisation bornée.
 let activeGameSnapshot=null;
 function rememberActiveGameSession(fname,data,sha){
   if(!fname||!sha||!hasValidGhToken())return null;
@@ -2215,6 +2272,7 @@ function rememberActiveGameSession(fname,data,sha){
   const previous=activeGameSnapshot;
   const same=previous&&previous.fname===fname&&previous.sha===sha&&previous.token===token&&previous.scope===owner+'/'+repo;
   activeGameSnapshot={fname,data,sha,token,scope:owner+'/'+repo,pbn:same?previous.pbn:null};
+  if(typeof privateCacheWrite==='function')privateCacheWrite(fname,sha,JSON.stringify(data));
   return activeGameSnapshot;
 }
 function activeGameSession(fname){
@@ -2243,6 +2301,7 @@ function stopMobileSessionPrefetch(){
   mobileSessionObserver?.disconnect();mobileSessionObserver=null;mobileSessionQueue.clear();
 }
 function drainMobileSessionQueue(){
+  if(typeof offlineSyncBackoff!=='undefined'&&Date.now()<offlineSyncBackoff){mobileSessionQueue.clear();return;}
   if(!mobileSessionPrefetch()||!hasValidGhToken()){mobileSessionQueue.clear();return;}
   while(mobileSessionQueue.size&&sessionJsonPending.size<4){
     const fname=mobileSessionQueue.values().next().value;
@@ -2277,6 +2336,7 @@ function clearSessionJsonCache(){
   loadedSessionRevision=null;
 }
 function forgetSessionJson(fname){
+  if(typeof privateCacheRemove==='function'){privateCacheRemove(fname);privateCacheRemove(fname.replace(/\.json$/i,'.pbn'));}
   forgetActiveGameSession(fname);
   sessionJsonCache.delete(fname);sessionJsonPending.delete(fname);mobileSessionQueue.delete(fname);
   sessionDirectory.versions.delete(fname);observedSessionVersions.delete(fname);
@@ -2367,6 +2427,7 @@ function readSessionJson(fname){
   return entry.promise.then(r=>({data:cloneSessionData(r),sha:r.sha}));
 }
 function warmSessionJson(fname){
+  if(typeof offlineSyncBackoff!=='undefined'&&Date.now()<offlineSyncBackoff)return;
   if(!fname||!hasValidGhToken())return;
   const sha=currentSessionVersion(fname),cached=sessionJsonCache.get(fname);
   if(sessionJsonPending.has(fname)||(cached?.sha&&cached.token===getToken()&&(cached.sha===sha||(!sha&&Date.now()-cached.at<=8000))))return;
@@ -2492,9 +2553,9 @@ function isGhTokenVerified(){
   if(!t) return false;
   return localStorage.getItem('gh_token_verified_value')===t && ['MVT-Private','MVT-S'].includes(localStorage.getItem('gh_token_scope'));
 }
-function hasValidGhToken(){ return hasGhToken() && !isGhTokenBad() && isGhTokenVerified(); }
-function isRestrictedGhToken(){return hasValidGhToken() && localStorage.getItem('gh_token_scope')==='MVT-S';}
-function hasAdminGhToken(){return hasValidGhToken() && localStorage.getItem('gh_token_scope')==='MVT-Private';}
+function hasValidGhToken(){ return hasGhToken() && !isGhTokenBad() && (isGhTokenVerified()||offlineAccess()); }
+function isRestrictedGhToken(){return hasValidGhToken() && (offlineAccess()?offlineGrant.repo:localStorage.getItem('gh_token_scope'))==='MVT-S';}
+function hasAdminGhToken(){return navigator.onLine!==false && hasValidGhToken() && isGhTokenVerified() && localStorage.getItem('gh_token_scope')==='MVT-Private';}
 function restrictedSessionFile(name){return /^donnes-nom-.+\.(json|pbn)$/.test(String(name))&&!/(?:^|\D)(?:19|20|21)\d{2}[-_]?\d{2}[-_]?\d{2}(?!\d)/.test(name);}
 
 function markGhTokenBad(){
@@ -2560,14 +2621,15 @@ async function validateStoredGhToken(){
     const restricted=await probe('MVT-S');
     if(!current())return false;
     if(restricted?.ok)scope='MVT-S';
-    else {if(restricted?.status===401 || (full.status===404 && restricted?.status===404))markGhTokenBad();return false;}
+    else {if(restricted?.status===401 || (full.status===404 && restricted?.status===404))markGhTokenBad();else {await window.MVTPrivateCache?.clear();clearGhTokenBadFlag();clearPrivateSessionData(false);syncHomeToAccess();applyTournoiTokenUI();}return false;}
   }else return false;
   if(!current())return false;
-  const previous=localStorage.getItem('gh_token_scope');
+  const previous=localStorage.getItem('gh_token_scope')||offlinePriorScope;offlinePriorScope=null;
   if(previous && previous!==scope)clearPrivateSessionData();
   localStorage.setItem('gh_token_scope',scope);
   markGhTokenGood();
-  return true;
+  offlineGrant=null;await window.MVTPrivateCache?.grant(owner,scope,token);
+  return current()&&hasValidGhToken();
 }
 
 async function setAndValidateGhToken(raw){
@@ -2831,6 +2893,7 @@ function startEditListeChip(el){
 
 async function saveListeDonneChip(num, field, val, el){
   const original=el.dataset.orig||'';
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){toast('Lecture seule hors connexion.');ffbListRestoreValue(el,original);return;}
   if(!hasValidGhToken()){toast('✕ Accès arbitre requis — modification non enregistrée','error');ffbListRestoreValue(el,original);return;}
   const fname=window._donnesFichier;
   if(!fname){toast('✕ Fichier introuvable pour cette séance.','error');ffbListRestoreValue(el,original);return;}
@@ -2944,7 +3007,7 @@ function syncHomeToAccess(){
 }
 
 function goTo(to){
-  if(isRestrictedGhToken() && ['s-delete','s-gen','s-gen2'].includes(to))return;
+  if((isRestrictedGhToken()||navigator.onLine===false) && ['s-delete','s-gen','s-gen2'].includes(to))return;
   // Sans token valide, l'utilisateur reste sur l'écran public d'information.
   if(refereeScreens.has(to) && !hasValidGhToken()){ syncHomeToAccess(); return; }
   if(pendingSessionOpen)cancelSessionOpen();
@@ -3518,12 +3581,12 @@ function updateGameConnectionStatus(){
   if(!el||!retry)return;
   const offline=navigator.onLine===false,missing=gameDataUnavailable;
   el.hidden=!offline&&!missing&&gameStateSaved;
-  el.textContent=!gameStateSaved?'Dernier tour non sauvegardé sur cet appareil.':missing?(resumeRead?'Rechargement des donnes… Le mouvement reste disponible.':(offline?'Hors connexion':'Donnes non rechargées')+' — le mouvement reste disponible. Réessayez au retour de la connexion.'):offline?'Hors connexion — le mouvement reste disponible.':'';
+  el.textContent=!gameStateSaved?'Dernier tour non sauvegardé sur cet appareil.':missing?(resumeRead?'Rechargement des donnes… Le mouvement reste disponible.':(offline?'Hors connexion':'Donnes non rechargées')+' — le mouvement reste disponible. Réessayez au retour de la connexion.'):offline?'Hors connexion — séance en cache (lecture seule).':'';
   retry.hidden=!missing||offline||!!resumeRead;
 }
 function prepareActiveGamePbn(force=false){
   const fname=window._donnesFichier,entry=activeGameSession(fname);
-  if(!entry||entry.pbn||navigator.onLine===false||(!force&&entry.prefetchAt&&Date.now()-entry.prefetchAt<15000))return;
+  if(!entry||entry.pbn||(!force&&entry.prefetchAt&&Date.now()-entry.prefetchAt<15000))return;
   entry.prefetchAt=Date.now();
   void prefetchSessionPbn(fname,true).then(deals=>{
     if(deals&&activeGameSession(fname)===entry&&window._donnesFichier===fname&&donnesData===entry.data)window.MVTLeveesJ63Prefetch?.(fname,deals,entry.data);
@@ -3634,7 +3697,7 @@ function attachResumedGameData(fname,data,sha){
 }
 async function retryResumeSession(){
   const fname=window._donnesFichier;
-  if(!gameDataUnavailable||!fname||!hasValidGhToken()||navigator.onLine===false||!document.getElementById('s-jeu').classList.contains('active'))return;
+  if(!gameDataUnavailable||!fname||!hasValidGhToken()||(navigator.onLine===false&&!window.MVTPrivateCache)||!document.getElementById('s-jeu').classList.contains('active'))return;
   if(isRestrictedGhToken()&&!restrictedSessionFile(fname))return;
   if(resumeRead?.cfg===cfg&&resumeRead.fname===fname)return;
   const job={fname,cfg,token:getToken()};resumeRead=job;updateGameConnectionStatus();
@@ -3767,12 +3830,68 @@ function tournoiSnapshot(files,cached){
     if(f.sha&&cached?.blobs?.[f.fname]===f.sha&&Number.isInteger(cached.counts[f.fname]))counts[f.fname]=cached.counts[f.fname];
     else missing.push(f.fname);
   }
-  return {tous,counts,blobs,missing};
+  const pbnBlobs=Object.fromEntries(files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&/\.pbn$/i.test(f.name)&&(!isRestrictedGhToken()||restrictedSessionFile(f.name))).map(f=>[f.name,f.sha||null]));
+  return {tous,counts,blobs,missing,pbnBlobs};
 }
 function writeTournoiCache(snapshot){
   const {owner,repo}=getGhContext();
-  try{localStorage.setItem(TOURNOI_CACHE,JSON.stringify({version:2,scope:owner+'/'+repo,tous:snapshot.tous,counts:snapshot.counts,blobs:snapshot.blobs}));}catch(e){}
+  try{localStorage.setItem(TOURNOI_CACHE,JSON.stringify({version:2,scope:owner+'/'+repo,tous:snapshot.tous,counts:snapshot.counts,blobs:snapshot.blobs,pbnBlobs:snapshot.pbnBlobs}));}catch(e){}
 }
+// Synchronisation de toutes les séances autorisées, après l'inventaire réel.
+let offlineSyncJob=null,offlineSyncBackoff=0,offlineSyncResult=null;
+function cancelOfflineSync(){if(offlineSyncJob)offlineSyncJob.cancelled=true;offlineSyncJob=null;offlineSyncBackoff=0;offlineSyncResult=null;}
+function synchronizeOfflineSessions(files){
+ if(!window.MVTPrivateCache||!hasValidGhToken()||navigator.onLine===false)return;
+ const token=getToken(),{owner,repo}=getGhContext(),entries=files.filter(f=>f.type==='file'&&isSessionFile(f.name)&&f.sha&&(!isRestrictedGhToken()||restrictedSessionFile(f.name))).map(f=>[f.name,f.sha]);
+ const versions=new Map(entries),signature=JSON.stringify(entries.slice().sort((a,b)=>a[0].localeCompare(b[0])));
+ if(offlineSyncJob?.token===token&&offlineSyncJob.signature===signature)return;
+ if(offlineSyncJob)offlineSyncJob.cancelled=true;
+ const job={token,signature,cancelled:false};offlineSyncJob=job;
+ const valid=()=>!job.cancelled&&offlineSyncJob===job&&hasValidGhToken()&&getToken()===token&&getGhContext().repo===repo&&navigator.onLine!==false;
+ void (async()=>{
+   let synced=0,downloaded=0,bytes=0,failed=0,limited=false;
+   const ready=new Set(await window.MVTPrivateCache.reconcile(owner,repo,token,entries)||[]);
+   if(!valid())return;
+   // Reconcile is useful even during a rate-limit pause (confirmed deletions).
+   const missing=entries.filter(([f])=>!ready.has(f));
+   // Bound initial download bursts. The next normal inventory continues.
+   const budget=missing.slice(0,360);
+   if(Date.now()<offlineSyncBackoff){offlineSyncResult={available:ready.size,total:entries.length,paused:true};return;}
+   let cursor=0;
+   async function worker(){
+     while(valid()&&!limited&&cursor<budget.length){
+       const [name,sha]=budget[cursor++];
+       try{
+         let actual=null,text;
+         if(/\.json$/i.test(name)){
+           // Shared with list/count prefetch or a simultaneous tap.
+           const r=await readSessionJson(name);actual=r.sha;text=JSON.stringify(r.data);
+         }else{
+           // Shared with visualizer and active session preload, which writes
+           // its original PBN on return. A memory-only hit may need one GET.
+           await readSessionPbn(name);
+           if(!valid())return;
+           const stored=await privateCacheRead(name,sha);
+           if(stored){synced++;downloaded++;bytes+=new TextEncoder().encode(stored.value).byteLength;continue;}
+           text=await ghReadTextFile(name,'main',s=>actual=s);
+           if(!visuParsePBN(text)?.length)throw Error('PBN sans donne valide');
+         }
+         if(!valid())return;
+         if(actual!==sha||currentSessionVersion(name)&&currentSessionVersion(name)!==sha)throw Error('Révision modifiée');
+         downloaded++;bytes+=new TextEncoder().encode(text).byteLength;
+         if(await privateCacheWrite(name,sha,text))synced++;else failed++;
+       }catch(e){if(!valid())return;failed++;if(/(?:401|403|429|délai|Limite API|fetch|network)/i.test(String(e.message))){limited=true;offlineSyncBackoff=Date.now()+5*60000;
+           // 403 may be rate limiting OR revoked access. Offline use cannot
+           // safely be granted until a subsequent live validation succeeds.
+           if(/403/.test(String(e.message))){await window.MVTPrivateCache.remove(owner,repo,token,'@grant');if(valid()){clearGhTokenBadFlag();clearPrivateSessionData(false);syncHomeToAccess();applyTournoiTokenUI();}}
+         }}
+     }
+   }
+   await Promise.all([worker(),worker(),worker()]);
+   if(valid())offlineSyncResult={available:ready.size+synced,total:entries.length,downloaded,bytes,failed,paused:limited||missing.length>budget.length};
+ })().catch(()=>{}).finally(()=>{if(offlineSyncJob===job)offlineSyncJob=null;});
+}
+
 function cancelTournoiRefresh(){
   tournoiRun=null;
 }
@@ -3798,6 +3917,19 @@ async function _initTournoiInner(token,valid){
   const {owner:user,repo}=getGhContext();
   const list=document.getElementById('tournoi-list'),sub=document.getElementById('tournoi-sub');
   const cached=readTournoiCache();
+  if(typeof navigator!=='undefined'&&navigator.onLine===false){
+    const keep=[],counts={};
+    for(const f of cached?.tous||[]){
+      if(isRestrictedGhToken()&&!restrictedSessionFile(f.fname))continue;
+      const ppath=f.fname.replace(/\.json$/i,'.pbn'),psha=cached?.pbnBlobs?.[ppath];
+      if(!f.sha||!psha)continue;
+      const json=await privateCacheRead(f.fname,f.sha),pbn=await privateCacheRead(ppath,psha);
+      if(json&&pbn){keep.push(f);counts[f.fname]=cached.counts[f.fname]??Object.keys(JSON.parse(json.value)).filter(k=>/^\d+$/.test(k)).length;}
+    }
+    if(!valid())return;renderTournoiList(list,sub,keep,counts,false);
+    sub.textContent='Hors connexion — '+keep.length+' séance(s) en cache (lecture seule)';
+    return;
+  }
   // Le cache ne contient que les noms, dates et nombres de donnes, jamais les mains.
   // Le token a été vérifié avant d'arriver ici.
   if(cached&&!list.children.length)renderTournoiList(list,sub,cached.tous,cached.counts,false);
@@ -3820,6 +3952,8 @@ async function _initTournoiInner(token,valid){
     // Afficher les nouveaux fichiers et conserver les cartes déjà présentes.
     renderTournoiList(list,sub,snapshot.tous,snapshot.counts,!!cached||[...list.children].some(el=>el.dataset.fname));
     writeTournoiCache(snapshot);
+    if(typeof synchronizeOfflineSessions==='function')synchronizeOfflineSessions(files);
+    if(typeof offlineSyncBackoff!=='undefined'&&Date.now()<offlineSyncBackoff)return;
     // Priorité aux séances visibles ; plafonner chaque inventaire, reprendre au prochain rafraîchissement.
     const order=new Map([...list.children].map((node,i)=>[node.dataset.fname,i]));
     snapshot.missing.sort((a,b)=>(order.get(a)??Infinity)-(order.get(b)??Infinity));
@@ -3897,8 +4031,12 @@ document.addEventListener('visibilitychange',()=>{if(tournoiActive())void initTo
 // Au retour du réseau, relancer uniquement les lectures, jamais une écriture.
 let onlineAuthRetry=null;
 if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
-  window.addEventListener('offline',()=>{if(document.getElementById('s-jeu')?.classList.contains('active'))updateGameConnectionStatus();});
+  window.addEventListener('offline',()=>{applyTournoiTokenUI();if(document.getElementById('s-jeu')?.classList.contains('active'))updateGameConnectionStatus();});
   window.addEventListener('online',()=>{
+    applyTournoiTokenUI();
+    if(offlineGrant){
+      offlinePriorScope=offlineGrant.repo;offlineGrant=null;cancelTournoiRefresh();syncHomeToAccess();applyTournoiTokenUI();
+    }
     if(tournoiActive())void initTournoi();
     if(document.getElementById('s-jeu')?.classList.contains('active')){
       updateGameConnectionStatus();
@@ -3912,6 +4050,7 @@ if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
     if(typeof gmailMonitorActive==='function'&&gmailMonitorActive())void refreshGmailImport();
   });
   window.addEventListener('storage',e=>{
+    if(e.key==='mvt_offline_epoch_v1'&&offlineGrant){offlineGrant=null;clearPrivateSessionData(false);syncHomeToAccess();return;}
     if(e.key==='gh_token'||e.key==='gh_token_bad'&&e.newValue==='1'||
       e.key==='gh_token_scope'&&e.newValue!==null&&e.oldValue!==e.newValue&&(e.oldValue!==null||activeGameSnapshot&&activeGameSnapshot.scope!==getGhContext().owner+'/'+e.newValue)||e.key===null){
       clearPrivateSessionData();syncHomeToAccess();
@@ -3962,23 +4101,24 @@ async function chargerTournoi(source, fichier, silencieux=false,trigger=null){
 // ============================================================
 // INIT
 // ============================================================
-// Mode privé : aucun service worker ne doit mettre en cache les réponses GitHub authentifiées.
-// On désinscrit aussi l'ancien SW cache-first des versions précédentes.
+// Le SW ne doit JAMAIS intercepter les réponses GitHub authentifiées.
+// Le nouveau SW ne dessert que la liste fermée des ressources publiques MVT.
 if('serviceWorker' in navigator&&typeof navigator.serviceWorker.getRegistrations==='function'){
   // Les autres applications GitHub Pages partagent cette origine : ne jamais toucher leurs scopes.
   const appScope=new URL('./',location.href);
   navigator.serviceWorker.getRegistrations().then(regs=>Promise.all(regs.filter(r=>{
-    const scope=new URL(r.scope);return scope.origin===appScope.origin&&scope.pathname.startsWith(appScope.pathname)&&appScope.pathname!=='/';
+    const scope=new URL(r.scope);return scope.origin===appScope.origin&&scope.pathname.startsWith(appScope.pathname)&&appScope.pathname!=='/'&&![r.active,r.waiting,r.installing].some(w=>w?.scriptURL.endsWith('/mvt-static-sw.js'));
   }).map(r=>r.unregister()))).catch(()=>{});
 }
 try{
   if('caches' in window && localStorage.getItem('mvt_private_cache_cleanup_v2')!=='1'){
-    caches.keys().then(keys=>Promise.all(keys.filter(k=>/^mvt(?:[-_:]|$)/i.test(k)).map(k=>caches.delete(k)))).then(()=>{
+    caches.keys().then(keys=>Promise.all(keys.filter(k=>/^mvt(?:[-_:]|$)/i.test(k)&&!k.startsWith('mvt-public-shell-v')).map(k=>caches.delete(k)))).then(()=>{
       try{localStorage.setItem('mvt_private_cache_cleanup_v2','1');}catch(e){}
     }).catch(()=>{});
   }
 }catch(e){}
 
+if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./mvt-static-sw.js').catch(()=>{});
 // Une vérification au vrai démarrage de la page, indépendante des séances privées.
 let appUpdateChecked=false,appUpdateRequest=null;
 function checkForUpdate(force=false){
@@ -4034,9 +4174,15 @@ function forceAppReload(){
   if(typeof editorDraftDirty==='function'&&(editorDraftDirty()||publishRunning)){
     void confirmEditorDiscard().then(ok=>{if(ok){abandonEditorDraft();forceAppReload();}});return;
   }
-  const url=new URL(window.location.href);
-  url.searchParams.set('mvt_refresh',String(Date.now()));
-  window.location.replace(url.href);
+  const reload=()=>{const url=new URL(window.location.href);url.searchParams.set('mvt_refresh',String(Date.now()));window.location.replace(url.href);};
+  if(typeof navigator!=='undefined'&&navigator.serviceWorker?.controller){
+    navigator.serviceWorker.getRegistration().then(async r=>{
+      try{await r?.update();}catch(_){}
+      if(r?.waiting){toast('Nouvelle version prête. Ferme les onglets MVT puis rouvre l’application.');return;}
+      reload();
+    }).catch(reload);return;
+  }
+  reload();
 }
 
 // Diagnostic discret : valeur réellement calculée par le navigateur (pas la valeur théorique).
@@ -4077,14 +4223,15 @@ updatePublicOptions();
 // Revérifier à chaque démarrage même si un ancien essai avait mis la diode au rouge.
 // Ne jamais afficher le mode arbitre tant que l'accès privé n'a pas été confirmé.
 if(hasGhToken()){
-  clearGhTokenBadFlag();
+  if(!isGhTokenBad()||navigator.onLine!==false)clearGhTokenBadFlag();
   updateTokenIndicator();
 }else{
   try{localStorage.removeItem(TOURNOI_CACHE);}catch(e){}
 }
 syncHomeToAccess();
 if(hasGhToken()){
-  validateStoredGhToken().then(ok=>{
+  if(navigator.onLine===false)void tryOfflineUnlock();
+  else validateStoredGhToken().then(ok=>{
     if(ok) initTournoi();
   });
 }
@@ -6214,7 +6361,8 @@ async function publish(){
     toast('⏳ Publication en cours…');
     if(expectedJsonSha){
       let currentSha=null;
-      const remote=await ghReadJsonFile(jsonFname,'main',sha=>currentSha=sha);
+      // A mutation must compare the CURRENT remote revision, never the browsing cache.
+      const remote=await ghReadJsonFile(jsonFname,'main',sha=>currentSha=sha,true);
       if(!editorUnchanged())throw new Error('Brouillon modifié pendant la lecture. Réessaie de publier.');
       if(currentSha!==expectedJsonSha){
         if(!currentSha)throw new Error('Version GitHub inconnue. Brouillon conservé.');
@@ -6745,7 +6893,7 @@ async function commitSessionRename(group,newBase){
   if(group.user!==owner||group.repo!==repo)throw new Error('Dépôt modifié.');
   const valid=()=>hasValidGhToken()&&getToken()===token;
   async function api(path,method='GET',body){
-    if(!valid())throw new Error('Accès arbitre modifié.');
+    if(!valid()||navigator.onLine===false)throw new Error('Accès arbitre modifié.');
     const headers={Authorization:'token '+token,Accept:'application/vnd.github+json'};
     if(body)headers['Content-Type']='application/json';
     const res=await fetch('https://api.github.com/repos/'+owner+'/'+repo+'/'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{}),cache:'no-store'});
@@ -6835,7 +6983,8 @@ async function downloadPbn(id,button=null){
   const release=mvtBusy(button);
   try{
     if(!hasValidGhToken()) throw new Error('Accès arbitre requis.');
-    const bytes=await ghReadFileBytes(pbnFile.name);
+    // Export original bytes, not a decoded/re-encoded cached PBN.
+    const bytes=await ghReadFileBytes(pbnFile.name,'main',null,true);
     const blob=new Blob([bytes]);
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
@@ -6849,6 +6998,7 @@ async function downloadPbn(id,button=null){
 }
 
 async function delGroup(id){
+  if(navigator.onLine===false)return;
   const g=window._delMap&&window._delMap[id];
   if(!g||sessionRenameBusy)return;
   const{files,token,user,repo}=g;
@@ -7022,7 +7172,8 @@ async function saveModalToken(button=null){
   }
   closeTokenModal();
 }
-function clearPrivateSessionData(){
+function clearPrivateSessionData(purge=true){
+  offlineGrant=null;if(typeof cancelOfflineSync==='function')cancelOfflineSync();if(purge)void window.MVTPrivateCache?.clear();
   globalThis.MVTPerf?.clearAccess();
   window.cancelGenTokenValidation?.();
   try{cancelMobileNoteScroll();}catch(e){}
@@ -7244,6 +7395,7 @@ function readSessionPbn(fname,retain=false){
       if(actualSha||!currentSha){
         if(actualSha&&typeof observeSessionVersion==='function')observeSessionVersion(path,actualSha);
         _visuCache[key]=deals;pbnCacheMeta.set(key,{token,sha:actualSha,at:Date.now()});
+        if(typeof privateCacheWrite==='function')privateCacheWrite(path,actualSha,text);
         const keys=Object.keys(_visuCache);
         if(keys.length>8){delete _visuCache[keys[0]];pbnCacheMeta.delete(keys[0]);}
       }
@@ -7380,6 +7532,13 @@ const MVTPar63 = (()=>{
   const [owner,repo,token]=JSON.parse(scope),controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
   const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
   try{
+   const pbnSha=currentSessionVersion(path)||pbnCacheMeta.get('gh:'+path)?.sha;
+   const fname=path.replace(/\.pbn$/i,'.json'),jsonSha=currentSessionVersion(fname)||sessionExpectedSha(fname);
+   const diskRevision=pbnSha&&jsonSha?pbnSha+'-'+jsonSha:null,diskPath='difficulty-v55/'+path+'/'+diskRevision;
+   if(navigator.onLine===false){
+     const cached=diskRevision&&await privateCacheRead(diskPath,diskRevision);
+     return cached&&scope===difficultyScope()?{status:'ok',cache:readSidecar(cached.value),sha:pbnSha,etag:null}:{status:'error'};
+   }
    const url=`https://api.github.com/repos/${owner}/${repo}/contents/${ghPath('difficulty-v55/'+path+'.json')}?ref=main`;
    const headers={Authorization:`token ${token}`,Accept:'application/vnd.github.v3+json'};
    if(old?.etag&&old.cache)headers['If-None-Match']=old.etag;
@@ -7393,7 +7552,9 @@ const MVTPar63 = (()=>{
    const etag=r.headers?.get('etag')||null,sha=body.sha||null;
    if(sha&&sha===old?.sha&&old.cache)return {status:'ok',cache:old.cache,sha,etag};
    const bytes=Uint8Array.from(atob(body.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
-   return {status:'ok',cache:readSidecar(JSON.parse(new TextDecoder().decode(bytes))),sha,etag};
+   const parsed=JSON.parse(new TextDecoder().decode(bytes)),cache=readSidecar(parsed);
+   if(diskRevision&&scope===difficultyScope())privateCacheWrite(diskPath,diskRevision,parsed);
+   return {status:'ok',cache,sha,etag};
   }catch(_){return {status:'error'};}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
  }
  const palette=['#b3edbd','#b8e4a6','#c9e69b','#dce398','#f0dc91','#f7ca83','#f9b37a','#ff9e7b','#ff897e','#ff777e'];
@@ -7960,7 +8121,7 @@ installMvtPressFeedback(document,window);
     <button type="button" value="cancel" onclick="this.closest('dialog').close('cancel')">Annuler la publication</button>
   </div>
 </dialog>
-<script src="./mvt-levees-j63.js?v=92"></script>
+<script src="./mvt-levees-j63.js?v=93"></script>
 <script src="./mvt-perf.js?v=1"></script>
 <script src="./dds/mvt-import-codec.js?v=1"></script>
 <script src="./mvt-gmail-local.js?v=2"></script>
