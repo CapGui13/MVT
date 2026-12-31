@@ -544,35 +544,31 @@ assert.ok(html.includes('.wrap{max-width:480px;margin:0 auto;padding:1.5rem 1rem
 console.log('iOS decorative top spacing removed; minimum inset 25px, larger insets retained.');
 
 
-// Update detection is per full document startup, never throttled by a persisted TTL.
+// Update detection is driven by the actually installed/published shell, not
+// by an unverified repository commit. Full real-browser transition tests in
+// update-ready-browser.cjs; here exercise deduplication and forced refresh.
 {
- const start=html.indexOf('// Une vérification au vrai démarrage de la page');
- const end=html.indexOf('// Diagnostic discret',start);
+ const start=html.indexOf('// La référence de disponibilité est le shell publié');
+ const end=html.indexOf('// Mise à jour explicite',start);
  assert.ok(start>=0&&end>start);
  const source=html.slice(start,end);
- const create=new Function('fetch','localStorage','document','window','getAppGhContext',
-  html.slice(html.indexOf('async function readGitHubJSON('),html.indexOf('function cloneSessionData('))+source+'\nreturn {checkForUpdate};');
- const storage=new Map([['bridge_commit','old'],['bridge_update_check',JSON.stringify({ts:Date.now(),appCommit:'old'})]]);
- const ls={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
- let requests=0,banner=null,replaced='';
- const btn={};
- const doc={getElementById:()=>banner,createElement:()=>({dataset:{},style:{},querySelector:()=>btn}),body:{appendChild:b=>{banner=b;}}};
- const win={location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{replaced=v;}}};
- const fetcher=async(url,opt)=>{requests++;assert.equal(opt.cache,'no-store');assert.ok(url.includes('path=index.html'));assert.equal(opt.headers.Authorization,undefined);return {ok:true,json:async()=>[{sha:'new'}]};};
+ let registrations=0,updates=0,banners=[];
+ const scriptURL='https://capgui13.github.io/MVT/mvt-static-sw.js';
+ const reg={scope:'https://capgui13.github.io/MVT/',active:{scriptURL},waiting:null,installing:null,addEventListener(){},async update(){updates++;}};
+ const navigator={onLine:true,serviceWorker:{controller:{scriptURL},register:async()=>{registrations++;return reg;},addEventListener(){},getRegistration:async()=>reg}};
+ const location={href:'https://capgui13.github.io/MVT/?other=1',protocol:'https:'};
+ const document={getElementById:()=>null};
+ const create=new Function('navigator','location','document','showUpdateBanner',source+'\nreturn {checkForUpdate};');
  (async()=>{
-  const a=create(fetcher,ls,doc,win,()=>({owner:'capgui13',repo:'MVT',onGithub:true}));
+  const a=create(navigator,location,document,source=>banners.push(source));
   await Promise.all([a.checkForUpdate(),a.checkForUpdate()]);
-  assert.equal(requests,1);
-  assert.equal(storage.get('bridge_commit'),'old','Do not acknowledge on detection');
-  assert.equal(banner.dataset.commit,'new');
-  await a.checkForUpdate();assert.equal(requests,1,'No repeated checks during use');
-  const b=create(fetcher,ls,doc,win,()=>({owner:'capgui13',repo:'MVT',onGithub:true}));
-  await b.checkForUpdate();assert.equal(requests,2,'Each new document checks even with same localStorage');
-  btn.onclick();assert.equal(storage.get('bridge_commit'),'new');
-  assert.ok(new URL(replaced).searchParams.has('mvt_refresh'));
-  assert.equal(new URL(replaced).searchParams.get('other'),'1');
-  console.log('Update check: fresh startup, deduplication, explicit reload and cache bust passed.');
+  assert.equal(registrations,1);assert.equal(updates,0);assert.deepEqual(banners,[]);
+  await a.checkForUpdate();assert.equal(registrations,1);assert.equal(updates,0);
+  reg.waiting={scriptURL};await a.checkForUpdate(true);assert.equal(updates,1);assert(banners.every(source=>source==='worker')&&banners.length>0);
+  const b=create(navigator,location,document,()=>{});await b.checkForUpdate();assert.equal(registrations,2,'Each new document checks regardless of persisted storage');
+  console.log('Update check: verified waiting generation, fresh startup, deduplication and forced check passed.');
  })().catch(e=>{console.error(e);process.exitCode=1;});
+ assert.ok(!source.includes('bridge_commit'));
  assert.ok(!html.includes('const CACHE_TTL=60*60*1000'));
  assert.ok(html.includes('void checkForUpdate();'));
 }
@@ -587,15 +583,12 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
  const show=new Function('document',html.slice(vStart,vEnd)+'\nreturn showLoadedAppVersion;')({
   querySelector:()=>({content:version}),querySelectorAll:()=>labels,createElement:()=>({style:{}})
  });
- show();for(const label of labels){assert.equal(label.title,version);assert.equal(label.children[0].textContent,'Version '+version.slice(0,10));assert.equal(label.children[1].textContent,'FFB V'+version.split('ffb')[1]);}
+ show();for(const label of labels){assert.equal(label.title,version);assert.equal(label.children[0].textContent,'Version '+version.slice(0,10)+' · '+version.match(/-(r\d+)-/)[1]);assert.equal(label.children[1].textContent,'FFB V'+version.split('ffb')[1]);}
  assert.equal(html.split('onclick="forceAppReload();"').length-1,2);
  const start=html.indexOf('function forceAppReload(){'),end=html.indexOf('// Diagnostic discret',start);
  let destination='';
- const reload=new Function('window',html.slice(start,end)+'\nreturn forceAppReload;')({location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{destination=v;}}});
- reload();
- assert.ok(new URL(destination).searchParams.has('mvt_refresh'));
- assert.equal(new URL(destination).searchParams.get('other'),'1');
- console.log('Visible version and unconditional manual reload verified.');
+ const reload=new Function('window','navigator','mvtUpdateAtRest','toast','mvtUpdateCover','mvtOwnController','let mvtUpdateFlight=null;'+html.slice(start,end)+'\nreturn forceAppReload;')({location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{destination=v;}}},{onLine:true},()=>true,()=>{},()=>()=>{},()=>false);
+ (async()=>{await reload();assert.ok(new URL(destination).searchParams.has('mvt_refresh'));assert.equal(new URL(destination).searchParams.get('other'),'1');console.log('Visible version and unconditional manual reload verified.');})().catch(e=>{console.error(e);process.exitCode=1;});
 }
 
 assert.ok(html.includes("if(to!=='s-visu'&&document.documentElement&&document.documentElement.classList.contains('mvt-ios-standalone'))window.scrollTo(0,0);"));
