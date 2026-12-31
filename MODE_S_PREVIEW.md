@@ -57,3 +57,14 @@ Aucun événement pageerror.
 - 19 empreintes publiques générées après la dernière modification.
   Pas de test physique iPhone. Les droits du véritable token de GC ne
   sont pas présumés : l'application en vérifie réellement les accès.
+
+## r10 — verrouillage des renommages
+
+Le contrôle préalable des tests CI a révélé un ancien test VM de
+renommage défaillant (navigator absent, y compris en r8). Le renommage
+atomique, auparavant protégé au niveau de son écran, exige maintenant
+aussi l'accès arbitre et le dépôt MVT-Private à la frontière de
+publication, y compris lors de chaque requête. Le test fournit un
+navigateur simulé et vérifie aussi le refus S/hors connexion, zéro appel.
+Aucun autre changement fonctionnel. Recette de migration depuis r8
+réexécutée jusqu'à r10.
