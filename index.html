@@ -8,7 +8,6 @@
 <script id="mvt-ios-safe-area-init">
   // Apple standalone mode only: Safari tabs and Android/desktop are unchanged.
   var appleMobile=/iPhone|iPad|iPod/i.test(navigator.userAgent||'')||(/Mac/i.test(navigator.platform||'')&&navigator.maxTouchPoints>1);
-  if(appleMobile)document.documentElement.classList.add('mvt-apple-mobile');
   var installed=navigator.standalone===true||(appleMobile&&typeof window.matchMedia==='function'&&window.matchMedia('(display-mode: standalone)').matches);
   if(installed)document.documentElement.classList.add('mvt-ios-standalone');
 </script>
@@ -102,7 +101,7 @@
 <meta name="theme-color" content="#111111"/>
 <link rel="manifest" href="./manifest.webmanifest"/>
 <link rel="apple-touch-icon" href="data:image/png;base64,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J1U9hdxxDAwMPH78mM9I6T7BLvLt2zfq1rGd/TML5/JGY2Pj0NCQa2amNAUeE+RzsRgcHHzw4IH0c/kfzgtBUlJSQEBAQEBAUlKSyF15EAWePm9razObzVu3bmWMKSws5HyYz4UePXo0MTHBuMXq6+truzvPvo8/NjZWV1fn+vkpRJk/3sK+ZFgsllu3bsk2GZVKNT09zXmiMhqNnNcUPt/I9SDKxFFdXT04OEi9WlVVJf9lm/NyEB0dvWfPHpE78SzKxDEzM8M4N+Tn58s5GZvW1tbe3l7GALVazf7mUnd395s3b1w9LyUp9jfBCgsLHZ6BW1tb379/L/98VCpVaWmpmM2X2GlDpcgbUpuhoSGJvsQnWElJyaVLl3h+KWGR+fn5JbO8YYe/Jviv/v7+ly9fCtv2xYsXUq/0yw9x/IfghzCW3jVFhTgWqampmZqacnariYmJ2tpaKeajLMTxH5OTkw8fPnR2q5qaGukeOlEQ4lhMwJVlSV5TVIjjbyaTqb+/n//4vr6+lpYW6eajIMSx2MLCglMLHkvgQWIK4nCA//9vZ0vyLF6ML3XB/zmcOYCEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOICEOID0D2ZNtXx/shz6AAAAAElFTkSuQmCC"/>
-<meta name="mvt-app-version" content="2026.12.31-r2-ffb48"/>
+<meta name="mvt-app-version" content="2026.12.16-r3-ffb48"/>
 <title>Mvt App</title>
 <script id="mvt-theme-ffb-init">
 (function(){
@@ -110,16 +109,15 @@
   var root=document.documentElement;
   var mode='classic';
   function refresh(){
-    root.classList.toggle('mvt-theme-classic-v15',mode==='classic');
     root.classList.toggle('mvt-theme-ffb',mode!=='classic');
     root.classList.toggle('mvt-theme-ffb-dark',mode==='ffb-dark');
     [['classic','mvt-theme-classic'],['ffb','mvt-theme-ffb'],['ffb-dark','mvt-theme-dark']].forEach(function(pair){
       var button=document.getElementById(pair[1]);if(button)button.setAttribute('aria-pressed',String(mode===pair[0]));
     });
     var desc=document.getElementById('mvt-theme-description');
-    if(desc)desc.textContent=({classic:'Thème Classic MVT, fond noir.',ffb:'Thème clair inspiré du site fédéral.','ffb-dark':'Présentation FFB sur fond sombre.'})[mode];
+    if(desc)desc.textContent=({classic:'Thème standard MVT.',ffb:'Thème clair inspiré du site fédéral.','ffb-dark':'Présentation FFB sur fond sombre.'})[mode];
     var meta=document.querySelector('meta[name="theme-color"]');
-    if(meta)meta.setAttribute('content',mode==='ffb'?'#203677':mode==='ffb-dark'?'#000000':'#000000');
+    if(meta)meta.setAttribute('content',mode==='ffb'?'#203677':mode==='ffb-dark'?'#000000':'#111111');
   }
   try{var saved=localStorage.getItem(newKey);mode=['classic','ffb','ffb-dark'].includes(saved)?saved:localStorage.getItem(key)==='1'?'ffb':'classic';}catch(e){}
   refresh();
@@ -1108,159 +1106,6 @@ html.mvt-s-large-text #token-modal :is(#mvt-install-info,#mvt-install-panel>p){f
 @media(max-height:500px){
   #token-modal .mvt-token-panel{max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);margin-bottom:0!important}
 }
-
-/* Classic V15 - approved graphic refinements, strictly scoped to Classic. */
-html.mvt-theme-classic-v15{color-scheme:dark;--bg:#000;--bg2:#111111;--bg3:#191919;--bg4:#262626;--text:#f7f7f7;--text2:#ababab;--text3:#8a8a8a;--border:#292929;--border2:#404040;--blue:#52CA6E;--accent:#52CA6E;--green:#52CA6E;--ns:#52CA6E;--eo:#D9575D;--chip-bg:#303030;--chip-text:#F0F0F0}
-html.mvt-theme-classic-v15 .btn-go{background:#555555;color:#F5F5F5}
-html.mvt-theme-classic-v15 .nav-btn.fwd{background:#555555;color:#F5F5F5}
-html.mvt-theme-classic-v15 .chip-score-ns,html.mvt-theme-classic-v15 .chip-score-mine{background:#242424;color:#52CA6E}
-html.mvt-theme-classic-v15 .chip-score-eo,html.mvt-theme-classic-v15 .chip-score-other{background:#242424;color:#D9575D}
-html.mvt-theme-classic-v15 #d-sens[data-side=NS]{color:#52CA6E}
-html.mvt-theme-classic-v15 #d-sens[data-side=EO]{color:#D9575D}
-html.mvt-theme-classic-v15 #s-visu .board-hdr,html.mvt-theme-classic-v15 #s-visu .diag-card{background:#111111;border-color:#292929}
-html.mvt-theme-classic-v15 #s-visu .visu-btn:not(:disabled){background:#242424;color:#F0F0F0;border:1px solid #454545}
-html.mvt-theme-classic-v15 #s-visu .visu-btn:disabled{background:var(--bg3);color:var(--text3);border:1px solid transparent}
-html.mvt-theme-classic-v15 #s-visu .vbadge-vul{background:rgba(217,87,93,.12);color:#D9575D}
-html.mvt-theme-classic-v15 #s-visu .vbadge-nov{background:rgba(82,202,110,.12);color:#52CA6E}
-html.mvt-theme-classic-v15 #s-visu .vch,html.mvt-theme-classic-v15 .mvt-note-suit-c{color:#D9575D}
-html.mvt-theme-classic-v15 #s-visu .vcc,html.mvt-theme-classic-v15 .mvt-note-suit-t{color:#52CA6E}
-html.mvt-theme-classic-v15 #s-gen2 #mvt-publish-btn{background:#555555!important;color:#F5F5F5!important}
-html.mvt-theme-classic-v15 button:focus-visible,html.mvt-theme-classic-v15 input:focus-visible,html.mvt-theme-classic-v15 [contenteditable]:focus-visible{outline:2px solid #52CA6E;outline-offset:2px}
-/* Progress is independent of the two playing camps. */
-html.mvt-theme-classic-v15 #s-jeu .prog-fill{background:#B0B0B0}
-html.mvt-theme-classic-v15 #s-jeu .tour-circle-fill{stroke:#B0B0B0}
-
-/* V7: subtle typographic refinement. Keep tracks, paddings, sizes and layout. */
-html.mvt-theme-classic-v15 #s-jeu .meta-label,
-html.mvt-theme-classic-v15 #s-jeu .boards-label{font-weight:600;letter-spacing:.055em}
-html.mvt-theme-classic-v15 #s-jeu .big-card>span{font-weight:600!important;letter-spacing:.055em!important}
-html.mvt-theme-classic-v15 #s-jeu .big-num,
-html.mvt-theme-classic-v15 #s-jeu .meta-val,
-html.mvt-theme-classic-v15 #s-jeu .chip-num{font-variant-numeric:tabular-nums;font-weight:700}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-label{font-weight:600;opacity:.9}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-item{font-weight:650}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-other{box-shadow:inset 1px 0 0 #353535}
-html.mvt-theme-classic-v15 #s-jeu .big-card,
-html.mvt-theme-classic-v15 #s-jeu .meta-cell,
-html.mvt-theme-classic-v15 #s-jeu .boards-card{border-color:#292929}
-
-/* V8 — the V7 layout remains the reference. Only the changing contents fade;
-   the fixed header, badges, scroll area and navigation never acquire a transform. */
-html.mvt-theme-classic-v15 #s-jeu{
-  --text2:#B8B8B8;
-  --text3:#979797;
-}
-html.mvt-theme-classic-v15 #s-jeu :is(.prog,.ffb-round-grid,.badges-row,.nav,.reset){
-  flex-shrink:0;
-}
-html.mvt-theme-classic-v15 #s-jeu .ffb-round-grid,
-html.mvt-theme-classic-v15 #s-jeu .meta-cell,
-html.mvt-theme-classic-v15 #s-jeu #d-donnes,
-html.mvt-theme-classic-v15 #s-jeu .chip-info{min-width:0}
-html.mvt-theme-classic-v15:not(.mvt-s-large-text) #s-jeu #boards-card-inner{
-  flex:1 1 0px;
-  min-height:0;
-  overscroll-behavior:contain;
-}
-html.mvt-theme-classic-v15 #s-jeu .chip-scores{
-  max-width:100%;
-  flex-wrap:wrap;
-}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-item{min-width:0;overflow-wrap:anywhere}
-html.mvt-theme-classic-v15 #s-jeu .chip-note{overflow-wrap:anywhere}
-html.mvt-theme-classic-v15 #s-jeu .chip-num{font-variant-numeric:tabular-nums}
-html.mvt-theme-classic-v15 #s-jeu .nav-btn{
-  flex:1 1 0;
-  min-width:0;
-  transition:background-color .15s ease,color .15s ease,border-color .15s ease,
-             box-shadow .15s ease,opacity .15s ease;
-}
-html.mvt-theme-classic-v15 #s-jeu .nav-btn:not(.fwd):not(:disabled){
-  background:#151515;
-  border-color:#505050;
-}
-html.mvt-theme-classic-v15 #s-jeu .nav-btn.fwd{
-  background:#4A4A4A;color:#F5F5F5;
-  box-shadow:inset 0 0 0 1px #636363;
-}
-html.mvt-theme-classic-v15 #s-jeu .big-card,
-html.mvt-theme-classic-v15 #s-jeu .meta-cell,
-html.mvt-theme-classic-v15 #s-jeu .boards-card{border-color:#303030}
-html.mvt-theme-classic-v15 #s-jeu .chip-rich{box-shadow:inset 0 0 0 1px #252525}
-html.mvt-theme-classic-v15 #s-jeu .chip-num{
-  background:#2C2C2C;color:#F0F0F0;
-  box-shadow:inset 0 0 0 1px #474747;
-}
-html.mvt-theme-classic-v15 #s-jeu .chip[onclick]{box-shadow:inset 0 0 0 1px #474747}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-item{background:#161616}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-label{opacity:1;font-weight:600}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-other{box-shadow:inset 1px 0 0 #353535}
-html.mvt-theme-classic-v15 #s-jeu .boards-count{font-variant-numeric:tabular-nums;color:#B8B8B8}
-html.mvt-theme-classic-v15 #s-jeu #d-mode{font-weight:650;overflow-wrap:normal;word-break:normal}
-html.mvt-theme-classic-v15.mvt-s-large-text #s-jeu #d-mode{overflow-wrap:anywhere}
-/* V13 — restore Classic intrinsic width for the movement tile. Compound
-   names may wrap at spaces, never inside a word. Keep the four tracks. */
-html.mvt-theme-classic-v15:not(.mvt-s-large-text) #s-jeu .ffb-round-grid>.meta-cell:nth-child(2){min-width:auto}
-html.mvt-theme-classic-v15 #s-jeu #d-table{overflow-wrap:anywhere}
-html.mvt-theme-classic-v15 #s-jeu .big-sub{font-variant-numeric:tabular-nums;color:#B8B8B8}
-@media (prefers-reduced-motion:reduce){
-  html.mvt-theme-classic-v15 #s-jeu :is(.prog-fill,.tour-circle-fill,.nav-btn){transition:none!important}
-}
-/* V12 — pointerType touch only. No scale, translation or delayed flash.
-   Override the base 38% response and the OS light-theme rule: this site
-   deliberately retains its dark palette regardless of OS light setting. */
-html.mvt-theme-classic-v15 .mvt-pressed{
-  scale:1;filter:brightness(1.12);transition:none!important;
-}
-@media (max-width:350px){
-  html.mvt-theme-classic-v15:not(.mvt-s-large-text) #s-jeu .meta-cell{padding-inline:4px}
-  html.mvt-theme-classic-v15:not(.mvt-s-large-text) #s-jeu .meta-label{
-    font-size:9px;letter-spacing:0;
-  }
-  html.mvt-theme-classic-v15:not(.mvt-s-large-text) #s-jeu #d-mode{
-    font-size:12px;line-height:1.15;overflow-wrap:normal;
-  }
-}
-
-/* V15 — finition graphique, aucune modification des pistes, tailles ou couleurs de camp.
-   Un liseré d'un pixel, neutre, même lorsque le bouton possède déjà une bordure de réserve. */
-html.mvt-theme-classic-v15 #s-jeu :is(.big-card,.meta-cell,.boards-card){border-color:#3A3A3A}
-html.mvt-theme-classic-v15 #s-jeu .chip-rich{box-shadow:inset 0 0 0 1px #343434}
-html.mvt-theme-classic-v15 #s-jeu :is(.chip-num,.chip[onclick]){box-shadow:inset 0 0 0 1px #3E3E3E}
-html.mvt-theme-classic-v15 #s-jeu .nav-btn:not(.fwd):not(:disabled){border-color:transparent;box-shadow:inset 0 0 0 1px #4A4A4A}
-html.mvt-theme-classic-v15 #s-jeu .nav-btn.fwd:not(:disabled){box-shadow:inset 0 0 0 1px #5C5C5C}
-html.mvt-theme-classic-v15 :is(.option-btn,.tour-btn,.gen-block,.stat){border-color:#3A3A3A}
-html.mvt-theme-classic-v15 #s-visu :is(.board-hdr,.diag-card){border-color:#3A3A3A}
-
-/* Les valeurs principales restent blanches, et les légendes un peu plus lisibles.
-   Ni le vert NS, ni le rouge EO, ni le gris de la progression ne sont modifiés. */
-html.mvt-theme-classic-v15 #s-jeu :is(.meta-label,.boards-label,.boards-count,.big-sub),
-html.mvt-theme-classic-v15 #s-jeu .big-card>span{color:#C8C8C8}
-html.mvt-theme-classic-v15 #s-jeu :is(#d-tour,#d-table,#d-mode){color:#FAFAFA}
-html.mvt-theme-classic-v15 #s-jeu .chip-note{color:#C2C2C2}
-html.mvt-theme-classic-v15 #s-jeu .chip-score-label{opacity:1}
-
-/* Chiffres tabulaires là où les valeurs changent, sans fixer ni modifier la largeur des blocs. */
-html.mvt-theme-classic-v15 :is(.chip,.chip-num,.chip-score-value,.chip-score-item,.boards-count,.big-num,.big-sub,.meta-val,.visu-ctr,.board-num,.option-detail,.hcp-badge,input[type=number],.stat){font-variant-numeric:tabular-nums}
-
-/* iOS Safari et mode installé : un champ de moins de 16 px peut
-   déclencher un zoom de mise au point. Le seuil s'applique AVANT focus,
-   sans modifier la balise viewport ni les tailles de bureau. */
-html.mvt-apple-mobile input:not([type]),
-html.mvt-apple-mobile input[type=text],
-html.mvt-apple-mobile input[type=search],
-html.mvt-apple-mobile input[type=email],
-html.mvt-apple-mobile input[type=password],
-html.mvt-apple-mobile input[type=tel],
-html.mvt-apple-mobile input[type=url],
-html.mvt-apple-mobile textarea,
-html.mvt-apple-mobile select,
-html.mvt-apple-mobile [contenteditable="true"],
-html.mvt-apple-mobile #s-gen2 .ce span {
-  font-size:16px!important;
-  font-size:max(16px,1em)!important;
-}
-
 </style>
 </head>
 <body>
@@ -8145,7 +7990,6 @@ function installMvtPressFeedback(doc, win){
   doc.documentElement.classList.add('mvt-pointer-feedback');
   const selector='button,summary,a[href],[role="button"],[onclick]:not(#token-modal),.option-btn,.tour-btn,.chip,.chip-num';
   let active=null, released=null, timer=null;
-  const classicV15=()=>doc.documentElement.classList.contains('mvt-theme-classic-v15');
   function targetFor(node){
     if(!node || !node.closest || node.closest('input,textarea,select,[contenteditable="true"]'))return null;
     const el=node.closest(selector);
@@ -8171,7 +8015,7 @@ function installMvtPressFeedback(doc, win){
     }else el.classList.remove('mvt-pressed');
   }
   doc.addEventListener('pointerdown',e=>{
-    if(e.isPrimary===false||e.button!==0||(classicV15()&&e.pointerType!=='touch'))return;
+    if(e.isPrimary===false||e.button!==0)return;
     const el=targetFor(e.target);
     clearReleased();clearActive();
     if(!el)return;
@@ -8181,13 +8025,12 @@ function installMvtPressFeedback(doc, win){
   doc.addEventListener('pointermove',e=>{
     if(active&&e.pointerId===active.id&&Math.hypot(e.clientX-active.x,e.clientY-active.y)>10)release(false);
   },true);
-  doc.addEventListener('pointerup',e=>{if(active&&e.pointerId===active.id)release(!classicV15());},true);
+  doc.addEventListener('pointerup',e=>{if(active&&e.pointerId===active.id)release(true);},true);
   doc.addEventListener('pointercancel',e=>{if(active&&e.pointerId===active.id)release(false);},true);
-  doc.addEventListener('lostpointercapture',e=>{if(classicV15()&&active&&e.pointerId===active.id)release(false);},true);
   doc.addEventListener('scroll',()=>{clearActive();clearReleased();},{capture:true,passive:true});
   // Les actions clavier (clic de détail 0) ont également un retour visuel.
   doc.addEventListener('click',e=>{
-    if(classicV15()||e.detail!==0||!e.isTrusted)return;
+    if(e.detail!==0||!e.isTrusted)return;
     const el=targetFor(e.target);
     if(!el)return;
     clearReleased();clearActive();
@@ -8283,42 +8126,5 @@ installMvtPressFeedback(document,window);
 <script src="./dds/mvt-import-codec.js?v=1"></script>
 <script src="./mvt-gmail-local.js?v=2"></script>
 <script src="./mvt-gmail-bulk.js?v=1"></script>
-<script id="mvt-classic-v15-visual">
-/* Visual-only bridge adapter: preserve the V8 colour and 150 ms transition. */
-// V8 visual transition only. The original render and movement calculations are
-// called synchronously, including their focus, seat, note and storage logic.
-const classicOriginalRoundRender=render;
-let classicRoundConfig=null,classicRoundNumber=null,classicRoundAnimations=[];
-render=function(...args){
-  const game=document.getElementById('s-jeu');
-  const active=game.classList.contains('active');
-  const moving=document.documentElement.classList.contains('mvt-theme-classic-v15')&&active&&cfg===classicRoundConfig&&classicRoundNumber!==null&&tourActuel!==classicRoundNumber;
-  const watched=['d-tour','d-tour-sub','d-mode','d-table','d-sens','d-donnes-count','boards-label-text'];
-  const before=moving?watched.map(id=>document.getElementById(id).textContent):[];
-  // A fast second click cancels only animations owned by this adapter.
-  if(classicRoundAnimations.length){for(const animation of classicRoundAnimations)animation.cancel();classicRoundAnimations=[];}
-  const result=classicOriginalRoundRender.apply(this,args);
-  classicRoundConfig=cfg;classicRoundNumber=tourActuel;
-  if(!moving||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return result;
-  const changed=watched.filter((id,i)=>document.getElementById(id).textContent!==before[i]);
-  // New cards stay immediately interactive and the outer boxes keep their
-  // dimensions. Do not animate the navigation buttons or progress geometry.
-  for(const id of [...changed,'d-donnes']){
-    const el=document.getElementById(id);
-    if(el&&typeof el.animate==='function'){
-      classicRoundAnimations.push(el.animate([{opacity:.42},{opacity:1}],{
-        duration:150,easing:'ease-out',fill:'none'
-      }));
-    }
-  }
-  return result;
-};
-
-(function(){
- const s=document.getElementById('d-sens');
- function updateSide(){if(!s)return;const value=s.textContent.trim();if(value==='N / S')s.dataset.side='NS';else if(value==='E / O')s.dataset.side='EO';else delete s.dataset.side;}
- if(s){new MutationObserver(updateSide).observe(s,{childList:true,characterData:true,subtree:true});updateSide();}
-})();
-</script>
 </body>
 </html>
