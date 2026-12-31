@@ -524,7 +524,7 @@ console.log('MVT competition player: single seat filtering passed.');
  const source=html.match(/<script id="mvt-ios-safe-area-init">([\s\S]*?)<\/script>/);
  assert.ok(source,'Missing standalone initialization');
  const init=new Function('navigator','document','window',source[1]);
- for(const [nav,displayMode,expected] of [[{standalone:true},false,['mvt-ios-standalone']],[{userAgent:'iPhone'},true,['mvt-ios-standalone']],[{userAgent:'iPhone',standalone:false},false,[]],[{userAgent:'Android'},true,[]],[{},false,[]]]){
+ for(const [nav,displayMode,expected] of [[{standalone:true},false,['mvt-ios-standalone']],[{userAgent:'iPhone'},true,['mvt-apple-mobile','mvt-ios-standalone']],[{userAgent:'iPhone',standalone:false},false,['mvt-apple-mobile']],[{userAgent:'iPad'},false,['mvt-apple-mobile']],[{userAgent:'Macintosh',platform:'MacIntel',maxTouchPoints:5},false,['mvt-apple-mobile']],[{userAgent:'Macintosh',platform:'MacIntel',maxTouchPoints:0},false,[]],[{userAgent:'Android'},true,[]],[{},false,[]]]){
   const classes=[];init(nav,{documentElement:{classList:{add:x=>classes.push(x)}}},{matchMedia:()=>({matches:displayMode})});
   assert.deepEqual(classes,expected);
  }
