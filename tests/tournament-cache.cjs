@@ -14,7 +14,14 @@ function node(){
    animate(frames,options){this.animations.push({frames,options});}};
 }
 const document={hidden:false,getElementById:id=>id==='s-tournoi'?home:id==='tournoi-list'?list:sub,createElement:node,addEventListener(){}};
-const context=vm.createContext({document,window:{matchMedia:()=>({matches:reduced})},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+// Les séances simulées du 1 au 3 janvier doivent rester toutes futures,
+// même quand la recette tourne après ces dates. Conserver une horloge monotone.
+const wallStart=Date.now(),fixtureStart=new Date(2026,11,31,12).getTime();
+class FixtureDate extends Date{
+ constructor(...args){super(...(args.length?args:[FixtureDate.now()]));}
+ static now(){return fixtureStart+(Date.now()-wallStart);}
+}
+const context=vm.createContext({Date:FixtureDate,document,window:{matchMedia:()=>({matches:reduced})},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
  deleteListGeneration:0,invalidateSessionPbn(){},invalidateSessionDifficulty(){},hasValidGhToken:()=>authorized,isRestrictedGhToken:()=>false,applyTournoiTokenUI(){},getGhContext:()=>({owner:'capgui13',repo:'MVT-Private'}),
  loadState:()=>null,checkForUpdate(){},markGhTokenBad(){authorized=false;storage.delete('bridge_tournoi_list');list.children.length=0;},
  fetch:async()=>deferred?await deferred:{ok:true,json:async()=>files},ghReadJsonFile:async (fname,ref,onVersion)=>{reads.push(fname);onVersion?.(files.find(f=>f.name===fname)?.sha||null);return {'1':{},'2':{},date:'x'};},getToken:()=>storage.get('gh_token')||'',setInterval(){},chargerTournoi(){}});
