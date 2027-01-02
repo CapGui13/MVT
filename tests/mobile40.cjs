@@ -16,12 +16,15 @@ const win={navigator:{userAgent:'Android',platform:'Linux'},CSS:{supports:()=>fa
 vm.runInNewContext(early,{window:win,document:doc});
 assert.ok(classes.has('mvt-no-has'));assert.ok(classes.has('mvt-no-is'));
 assert.match(win.mvtUUID(),/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-let clicked=null,prevented=false;
+let clicked=null,prevented=false,authorized=false,promptCalls=0;
+win.hasValidGhToken=()=>authorized;
 nodes['mvt-install-panel']={};nodes['mvt-install-button']={addEventListener:(n,cb)=>clicked=cb};nodes['mvt-install-info']={};
 docListeners.DOMContentLoaded();assert.equal(nodes['mvt-install-button'].hidden,true);
-listeners.beforeinstallprompt({preventDefault:()=>prevented=true,prompt:()=>Promise.resolve(),userChoice:Promise.resolve({outcome:'accepted'})});
+listeners.beforeinstallprompt({preventDefault:()=>prevented=true,prompt:()=>{promptCalls++;return Promise.resolve();},userChoice:Promise.resolve({outcome:'accepted'})});
 assert.equal(prevented,true);assert.equal(nodes['mvt-install-button'].hidden,false);assert.equal(typeof clicked,'function');
-clicked();assert.equal(nodes['mvt-install-button'].disabled,true);
+clicked();assert.equal(promptCalls,0,'installation impossible sans token valide');
+assert.equal(nodes['mvt-install-button'].disabled,false);
+authorized=true;clicked();assert.equal(promptCalls,1);assert.equal(nodes['mvt-install-button'].disabled,true);
 assert.ok(h.includes('min-height:100vh;min-height:100dvh'));
 assert.ok(h.includes('html.mvt-no-has.mvt-ios-standalone.mvt-legacy-visu-active{overflow:hidden}'));
 assert.ok(h.includes('html.mvt-no-is.mvt-s-large-text'));

@@ -584,11 +584,11 @@ console.log('iOS decorative top spacing removed; minimum inset 25px, larger inse
   querySelector:()=>({content:version}),querySelectorAll:()=>labels,createElement:()=>({style:{}})
  });
  show();for(const label of labels){assert.equal(label.title,label.children[0].textContent);assert.equal(label.children[0].textContent,'Version '+version.slice(0,10)+' · '+version.match(/-(r\d+)-/)[1]);assert.equal(label.children.length,1);}
- assert.equal(html.split('onclick="forceAppReload();"').length-1,2);
+ assert.equal(html.split('class="mvt-manual-refresh" hidden disabled onclick="if(hasValidGhToken())forceAppReload();"').length-1,2);
  const start=html.indexOf('function forceAppReload(){'),end=html.indexOf('// Diagnostic discret',start);
  let destination='';
  const reload=new Function('window','navigator','mvtUpdateAtRest','toast','mvtUpdateCover','mvtOwnController','let mvtUpdateFlight=null;'+html.slice(start,end)+'\nreturn forceAppReload;')({location:{href:'https://capgui13.github.io/MVT/?other=1',replace:v=>{destination=v;}}},{onLine:true},()=>true,()=>{},()=>()=>{},()=>false);
- (async()=>{await reload();assert.ok(new URL(destination).searchParams.has('mvt_refresh'));assert.equal(new URL(destination).searchParams.get('other'),'1');console.log('Visible version and unconditional manual reload verified.');})().catch(e=>{console.error(e);process.exitCode=1;});
+ (async()=>{await reload();assert.ok(new URL(destination).searchParams.has('mvt_refresh'));assert.equal(new URL(destination).searchParams.get('other'),'1');console.log('Visible version and reload engine verified; permanent controls require a valid token.');})().catch(e=>{console.error(e);process.exitCode=1;});
 }
 
 assert.ok(html.includes("if(to!=='s-visu'&&document.documentElement&&document.documentElement.classList.contains('mvt-ios-standalone'))window.scrollTo(0,0);"));
